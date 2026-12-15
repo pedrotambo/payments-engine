@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::domain::account::{Account, Transition};
+use crate::domain::account::{Account, AccountState, Transition};
 use crate::domain::command::{Action, Command};
 use crate::domain::deposit::Deposit;
 use crate::domain::id::{ClientId, TxId};
@@ -48,12 +48,14 @@ impl Ledger {
                 (account, Transaction::Deposit(deposit))
             }
         };
-        self.update(tx, account, transaction);
+        // The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
+        self.accounts.insert(client, account);
+        self.transactions.insert(tx, transaction);
         Ok(())
     }
 
-    pub fn accounts(&self) -> impl Iterator<Item = &Account> {
-        self.accounts.values()
+    pub fn accounts(&self) -> impl Iterator<Item = AccountState> {
+        self.accounts.values().map(Account::state)
     }
 
     /// IDs are unique across all clients (README rule 7).
@@ -78,12 +80,6 @@ impl Ledger {
             .get(&client)
             .copied()
             .unwrap_or_else(|| Account::new(client))
-    }
-
-    /// The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
-    fn update(&mut self, tx: TxId, account: Account, transaction: Transaction) {
-        self.accounts.insert(account.client(), account);
-        self.transactions.insert(tx, transaction);
     }
 }
 
@@ -147,13 +143,13 @@ mod tests {
     fn state(ledger: &Ledger, client: u16) -> Option<(String, String, String, bool)> {
         ledger
             .accounts()
-            .find(|account| account.client() == ClientId(client))
+            .find(|account| account.client == ClientId(client))
             .map(|account| {
                 (
-                    account.available().to_string(),
-                    account.held().to_string(),
-                    account.total().to_string(),
-                    account.locked(),
+                    account.available.to_string(),
+                    account.held.to_string(),
+                    account.total.to_string(),
+                    account.locked,
                 )
             })
     }
@@ -555,8 +551,8 @@ mod tests {
             for command in commands {
                 let _ = ledger.apply(command);
                 for account in ledger.accounts() {
-                    let sum = units(account.available()).checked_add(units(account.held()));
-                    prop_assert_eq!(sum, Some(units(account.total())));
+                    let sum = units(account.available).checked_add(units(account.held));
+                    prop_assert_eq!(sum, Some(units(account.total)));
                 }
             }
         }

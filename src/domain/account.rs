@@ -8,13 +8,23 @@ use crate::domain::rejection::Rejection;
 
 /// A deposit's new state and the account it leaves, so both are stored or neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Transition {
+pub(super) struct Transition {
     pub(super) account: Account,
     pub(super) deposit: Deposit,
 }
 
+/// What code outside the domain sees of an account: a copy, so changing it changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Account {
+pub struct AccountState {
+    pub client: ClientId,
+    pub available: Balance,
+    pub held: Balance,
+    pub total: Balance,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Account {
     client: ClientId,
     available: Balance,
     held: Balance,
@@ -33,24 +43,14 @@ impl Account {
         }
     }
 
-    pub fn client(&self) -> ClientId {
-        self.client
-    }
-
-    pub fn available(&self) -> Balance {
-        self.available
-    }
-
-    pub fn held(&self) -> Balance {
-        self.held
-    }
-
-    pub fn total(&self) -> Balance {
-        self.total
-    }
-
-    pub fn locked(&self) -> bool {
-        self.locked
+    pub(super) fn state(&self) -> AccountState {
+        AccountState {
+            client: self.client,
+            available: self.available,
+            held: self.held,
+            total: self.total,
+            locked: self.locked,
+        }
     }
 
     pub(super) fn deposit(self, amount: Amount) -> Result<Transition, Rejection> {
