@@ -1,24 +1,25 @@
 //! Applies transactions to client accounts, enforcing the business rules in the README.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::domain::account::Account;
 use crate::domain::rejection::Rejection;
-use crate::domain::transaction::{ClientId, Transaction};
+use crate::domain::transaction::{ClientId, Transaction, TxId};
 
 #[derive(Debug, Default)]
 pub struct Engine {
     accounts: HashMap<ClientId, Account>,
+    used_ids: HashSet<TxId>,
 }
 
 impl Engine {
     pub fn apply(&mut self, transaction: Transaction) -> Result<(), Rejection> {
         match transaction {
-            Transaction::Deposit { client, amount, .. } => {
-                self.update(client, |account| account.deposit(amount))
+            Transaction::Deposit { client, tx, amount } => {
+                self.apply_new(tx, client, |account| account.deposit(amount))
             }
-            Transaction::Withdrawal { client, amount, .. } => {
-                self.update(client, |account| account.withdraw(amount))
+            Transaction::Withdrawal { client, tx, amount } => {
+                self.apply_new(tx, client, |account| account.withdraw(amount))
             }
         }
     }
@@ -27,6 +28,21 @@ impl Engine {
         self.accounts
             .iter()
             .map(|(client, account)| (*client, account))
+    }
+
+    /// Applies a transaction with its own ID, which must be unused across all clients (README rule 7).
+    fn apply_new(
+        &mut self,
+        tx: TxId,
+        client: ClientId,
+        change: impl FnOnce(Account) -> Result<Account, Rejection>,
+    ) -> Result<(), Rejection> {
+        if self.used_ids.contains(&tx) {
+            return Err(Rejection::DuplicateTx);
+        }
+        self.update(client, change)?;
+        self.used_ids.insert(tx);
+        Ok(())
     }
 
     /// Stores the changed account only if the change was accepted (README rules 8 and 9).
@@ -45,7 +61,6 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::domain::amount::Amount;
-    use crate::domain::transaction::TxId;
 
     fn amount(text: &str) -> Amount {
         text.parse().unwrap()
@@ -138,5 +153,58 @@ mod tests {
             Err(Rejection::InsufficientFunds)
         );
         assert_eq!(state(&engine, 1), None);
+    }
+
+    #[test]
+    fn a_repeated_id_for_the_same_client_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "2")).unwrap();
+        assert_eq!(
+            engine.apply(deposit(1, 1, "2")),
+            Err(Rejection::DuplicateTx)
+        );
+        assert_eq!(
+            state(&engine, 1),
+            expected("2.0000", "0.0000", "2.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_repeated_id_for_another_client_is_rejected_and_creates_no_account() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "2")).unwrap();
+        assert_eq!(
+            engine.apply(deposit(2, 1, "5")),
+            Err(Rejection::DuplicateTx)
+        );
+        assert_eq!(state(&engine, 2), None);
+    }
+
+    #[test]
+    fn a_withdrawal_reusing_a_deposit_id_is_rejected() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "2")).unwrap();
+        assert_eq!(
+            engine.apply(withdrawal(1, 1, "1")),
+            Err(Rejection::DuplicateTx)
+        );
+        assert_eq!(
+            state(&engine, 1),
+            expected("2.0000", "0.0000", "2.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_rejected_transaction_does_not_claim_its_id() {
+        let mut engine = Engine::default();
+        assert_eq!(
+            engine.apply(withdrawal(1, 1, "1")),
+            Err(Rejection::InsufficientFunds)
+        );
+        assert_eq!(engine.apply(deposit(1, 1, "2")), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("2.0000", "0.0000", "2.0000", false)
+        );
     }
 }

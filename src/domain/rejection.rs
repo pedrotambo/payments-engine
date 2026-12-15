@@ -6,4 +6,6 @@ pub enum Rejection {
     InsufficientFunds,
     #[error("balance would overflow")]
     Overflow,
+    #[error("transaction id was already used")]
+    DuplicateTx,
 }
