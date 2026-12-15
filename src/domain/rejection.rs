@@ -18,4 +18,6 @@ pub enum Rejection {
     ClientMismatch,
     #[error("transaction was already disputed")]
     AlreadyDisputed,
+    #[error("transaction is not under dispute")]
+    NotDisputed,
 }

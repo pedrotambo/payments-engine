@@ -15,4 +15,5 @@ pub enum Action {
     Deposit(Amount),
     Withdrawal(Amount),
     Dispute,
+    Resolve,
 }

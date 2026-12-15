@@ -34,6 +34,12 @@ impl Engine {
                 let account = self.account(client).hold(deposit.amount())?;
                 (account, Transaction::Deposit(disputed))
             }
+            Action::Resolve => {
+                let deposit = self.deposit_of(tx, client)?;
+                let resolved = deposit.resolve()?;
+                let account = self.account(client).release(deposit.amount())?;
+                (account, Transaction::Deposit(resolved))
+            }
         };
         self.update(client, tx, account, transaction);
         Ok(())
@@ -53,7 +59,7 @@ impl Engine {
         Ok(())
     }
 
-    /// The deposit a dispute refers to, which must belong to the same client (README rules 1 and 4).
+    /// The deposit a dispute or resolve refers to, which must belong to the same client (README rules 1 and 4).
     fn deposit_of(&self, tx: TxId, client: ClientId) -> Result<Deposit, Rejection> {
         match self.transactions.get(&tx) {
             None => Err(Rejection::UnknownTx),
@@ -106,6 +112,14 @@ mod tests {
             client: ClientId(client),
             tx: TxId(tx),
             action: Action::Dispute,
+        }
+    }
+
+    fn resolve(client: u16, tx: u32) -> Command {
+        Command {
+            client: ClientId(client),
+            tx: TxId(tx),
+            action: Action::Resolve,
         }
     }
 
@@ -304,5 +318,68 @@ mod tests {
             state(&engine, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
+    }
+
+    #[test]
+    fn a_resolve_releases_the_held_funds() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(deposit(1, 2, "3")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        assert_eq!(engine.apply(resolve(1, 1)), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("8.0000", "0.0000", "8.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_resolve_without_a_dispute_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(engine.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
+        assert_eq!(
+            state(&engine, 1),
+            expected("5.0000", "0.0000", "5.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_second_resolve_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        engine.apply(resolve(1, 1)).unwrap();
+        assert_eq!(engine.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
+        assert_eq!(
+            state(&engine, 1),
+            expected("5.0000", "0.0000", "5.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_resolved_deposit_cannot_be_disputed_again() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        engine.apply(resolve(1, 1)).unwrap();
+        assert_eq!(engine.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
+        assert_eq!(
+            state(&engine, 1),
+            expected("5.0000", "0.0000", "5.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_resolve_from_another_client_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        assert_eq!(engine.apply(resolve(2, 1)), Err(Rejection::ClientMismatch));
+        assert_eq!(
+            state(&engine, 1),
+            expected("0.0000", "5.0000", "5.0000", false)
+        );
+        assert_eq!(state(&engine, 2), None);
     }
 }

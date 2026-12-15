@@ -62,6 +62,15 @@ impl Account {
         })
     }
 
+    /// Held funds return to available even if the account is locked (README rule 6).
+    pub(crate) fn release(self, amount: Amount) -> Result<Self, Rejection> {
+        Ok(Self {
+            available: credit(self.available, amount)?,
+            held: debit(self.held, amount)?,
+            ..self
+        })
+    }
+
     /// A lock stops the client moving money, not the settling of disputes (README rule 6).
     fn ensure_unlocked(self) -> Result<(), Rejection> {
         if self.locked {
@@ -195,5 +204,24 @@ mod tests {
         assert_eq!(debt.hold(amount("0.0002")), Err(Rejection::Overflow));
         let full = account("0", max, max);
         assert_eq!(full.hold(amount("0.0001")), Err(Rejection::Overflow));
+    }
+
+    #[test]
+    fn a_release_moves_funds_from_held_to_available() {
+        let after = account("1", "3", "4").release(amount("2"));
+        assert_eq!(after, Ok(account("3", "1", "4")));
+    }
+
+    #[test]
+    fn a_locked_account_still_releases_funds() {
+        let held = Account {
+            locked: true,
+            ..account("2", "1", "3")
+        };
+        let expected = Account {
+            locked: true,
+            ..account("3", "0", "3")
+        };
+        assert_eq!(held.release(amount("1")), Ok(expected));
     }
 }

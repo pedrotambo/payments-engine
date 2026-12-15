@@ -8,6 +8,7 @@ use crate::domain::transaction::ClientId;
 enum DepositState {
     Undisputed,
     Disputed,
+    Resolved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +41,17 @@ impl Deposit {
                 state: DepositState::Disputed,
                 ..self
             }),
-            DepositState::Disputed => Err(Rejection::AlreadyDisputed),
+            DepositState::Disputed | DepositState::Resolved => Err(Rejection::AlreadyDisputed),
+        }
+    }
+
+    pub(crate) fn resolve(self) -> Result<Self, Rejection> {
+        match self.state {
+            DepositState::Disputed => Ok(Self {
+                state: DepositState::Resolved,
+                ..self
+            }),
+            DepositState::Undisputed | DepositState::Resolved => Err(Rejection::NotDisputed),
         }
     }
 }
@@ -66,5 +77,37 @@ mod tests {
     fn a_disputed_deposit_cannot_be_disputed_again() {
         let twice = deposit().dispute().and_then(Deposit::dispute);
         assert_eq!(twice, Err(Rejection::AlreadyDisputed));
+    }
+
+    #[test]
+    fn a_disputed_deposit_becomes_resolved() {
+        let resolved = Deposit {
+            state: DepositState::Resolved,
+            ..deposit()
+        };
+        assert_eq!(deposit().dispute().and_then(Deposit::resolve), Ok(resolved));
+    }
+
+    #[test]
+    fn an_undisputed_deposit_cannot_be_resolved() {
+        assert_eq!(deposit().resolve(), Err(Rejection::NotDisputed));
+    }
+
+    #[test]
+    fn a_resolved_deposit_cannot_be_resolved_again() {
+        let twice = deposit()
+            .dispute()
+            .and_then(Deposit::resolve)
+            .and_then(Deposit::resolve);
+        assert_eq!(twice, Err(Rejection::NotDisputed));
+    }
+
+    #[test]
+    fn a_resolved_deposit_cannot_be_disputed_again() {
+        let again = deposit()
+            .dispute()
+            .and_then(Deposit::resolve)
+            .and_then(Deposit::dispute);
+        assert_eq!(again, Err(Rejection::AlreadyDisputed));
     }
 }
