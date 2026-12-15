@@ -1,8 +1,8 @@
 //! A deposit the ledger accepted, and where it stands in its dispute lifecycle (README rule 5).
 
 use crate::domain::amount::Amount;
+use crate::domain::id::ClientId;
 use crate::domain::rejection::Rejection;
-use crate::domain::transaction::ClientId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DepositState {

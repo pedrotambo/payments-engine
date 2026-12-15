@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use crate::domain::account::{Account, Transition};
 use crate::domain::command::{Action, Command};
 use crate::domain::deposit::Deposit;
+use crate::domain::id::{ClientId, TxId};
 use crate::domain::rejection::Rejection;
-use crate::domain::transaction::{ClientId, Transaction, TxId};
+use crate::domain::transaction::Transaction;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Engine {

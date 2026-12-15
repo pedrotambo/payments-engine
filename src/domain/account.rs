@@ -3,8 +3,8 @@
 use crate::domain::amount::Amount;
 use crate::domain::balance::Balance;
 use crate::domain::deposit::{Deposit, Settlement};
+use crate::domain::id::ClientId;
 use crate::domain::rejection::Rejection;
-use crate::domain::transaction::ClientId;
 
 /// A deposit's new state and the account it leaves, so both are stored or neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
