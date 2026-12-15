@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::domain::account::Account;
-use crate::domain::command::Command;
+use crate::domain::command::{Action, Command};
 use crate::domain::rejection::Rejection;
 use crate::domain::transaction::{ClientId, TxId};
 
@@ -15,14 +15,19 @@ pub struct Engine {
 
 impl Engine {
     pub fn apply(&mut self, command: Command) -> Result<(), Rejection> {
-        match command {
-            Command::Deposit { client, tx, amount } => {
-                self.apply_new(tx, client, |account| account.deposit(amount))
+        let Command { client, tx, action } = command;
+        let account = match action {
+            Action::Deposit(amount) => {
+                self.ensure_unused(tx)?;
+                self.account(client).deposit(amount)?
             }
-            Command::Withdrawal { client, tx, amount } => {
-                self.apply_new(tx, client, |account| account.withdraw(amount))
+            Action::Withdrawal(amount) => {
+                self.ensure_unused(tx)?;
+                self.account(client).withdraw(amount)?
             }
-        }
+        };
+        self.update(client, tx, account);
+        Ok(())
     }
 
     pub fn accounts(&self) -> impl Iterator<Item = (ClientId, &Account)> {
@@ -31,30 +36,22 @@ impl Engine {
             .map(|(client, account)| (*client, account))
     }
 
-    /// Applies a command that brings its own transaction ID, which must be unused across all clients (README rule 7).
-    fn apply_new(
-        &mut self,
-        tx: TxId,
-        client: ClientId,
-        change: impl FnOnce(Account) -> Result<Account, Rejection>,
-    ) -> Result<(), Rejection> {
+    /// IDs are unique across all clients (README rule 7).
+    fn ensure_unused(&self, tx: TxId) -> Result<(), Rejection> {
         if self.used_ids.contains(&tx) {
             return Err(Rejection::DuplicateTx);
         }
-        self.update(client, change)?;
-        self.used_ids.insert(tx);
         Ok(())
     }
 
-    /// Stores the changed account only if the change was accepted (README rules 8 and 9).
-    fn update(
-        &mut self,
-        client: ClientId,
-        change: impl FnOnce(Account) -> Result<Account, Rejection>,
-    ) -> Result<(), Rejection> {
-        let current = self.accounts.get(&client).copied().unwrap_or_default();
-        self.accounts.insert(client, change(current)?);
-        Ok(())
+    fn account(&self, client: ClientId) -> Account {
+        self.accounts.get(&client).copied().unwrap_or_default()
+    }
+
+    /// The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
+    fn update(&mut self, client: ClientId, tx: TxId, account: Account) {
+        self.accounts.insert(client, account);
+        self.used_ids.insert(tx);
     }
 }
 
@@ -68,18 +65,18 @@ mod tests {
     }
 
     fn deposit(client: u16, tx: u32, value: &str) -> Command {
-        Command::Deposit {
+        Command {
             client: ClientId(client),
             tx: TxId(tx),
-            amount: amount(value),
+            action: Action::Deposit(amount(value)),
         }
     }
 
     fn withdrawal(client: u16, tx: u32, value: &str) -> Command {
-        Command::Withdrawal {
+        Command {
             client: ClientId(client),
             tx: TxId(tx),
-            amount: amount(value),
+            action: Action::Withdrawal(amount(value)),
         }
     }
 
