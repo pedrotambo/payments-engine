@@ -38,6 +38,11 @@ impl Engine {
                 let Transition { account, deposit } = self.account(client).resolve(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
+            Action::Chargeback => {
+                let deposit = self.deposit_of(tx)?;
+                let Transition { account, deposit } = self.account(client).charge_back(deposit)?;
+                (account, Transaction::Deposit(deposit))
+            }
         };
         self.update(tx, account, transaction);
         Ok(())
@@ -55,7 +60,7 @@ impl Engine {
         Ok(())
     }
 
-    /// The deposit a dispute or resolve refers to; only deposits can be disputed (README rule 1).
+    /// The deposit a dispute, resolve or chargeback refers to; only deposits can be disputed (README rule 1).
     fn deposit_of(&self, tx: TxId) -> Result<Deposit, Rejection> {
         match self.transactions.get(&tx) {
             None => Err(Rejection::UnknownTx),
@@ -116,6 +121,14 @@ mod tests {
             client: ClientId(client),
             tx: TxId(tx),
             action: Action::Resolve,
+        }
+    }
+
+    fn chargeback(client: u16, tx: u32) -> Command {
+        Command {
+            client: ClientId(client),
+            tx: TxId(tx),
+            action: Action::Chargeback,
         }
     }
 
@@ -377,5 +390,124 @@ mod tests {
             expected("0.0000", "5.0000", "5.0000", false)
         );
         assert_eq!(state(&engine, 2), None);
+    }
+
+    #[test]
+    fn a_chargeback_removes_the_held_funds_and_locks_the_account() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(deposit(1, 2, "3")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        assert_eq!(engine.apply(chargeback(1, 1)), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("3.0000", "0.0000", "3.0000", true)
+        );
+    }
+
+    #[test]
+    fn a_chargeback_after_a_withdrawal_leaves_the_client_owing_funds() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "10")).unwrap();
+        engine.apply(withdrawal(1, 2, "10")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        assert_eq!(engine.apply(chargeback(1, 1)), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("-10.0000", "0.0000", "-10.0000", true)
+        );
+    }
+
+    #[test]
+    fn a_chargeback_without_a_dispute_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(engine.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
+        assert_eq!(
+            state(&engine, 1),
+            expected("5.0000", "0.0000", "5.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_chargeback_from_another_client_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        assert_eq!(
+            engine.apply(chargeback(2, 1)),
+            Err(Rejection::ClientMismatch)
+        );
+        assert_eq!(
+            state(&engine, 1),
+            expected("0.0000", "5.0000", "5.0000", false)
+        );
+        assert_eq!(state(&engine, 2), None);
+    }
+
+    #[test]
+    fn a_second_chargeback_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(deposit(1, 2, "3")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        engine.apply(chargeback(1, 1)).unwrap();
+        assert_eq!(engine.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
+        assert_eq!(
+            state(&engine, 1),
+            expected("3.0000", "0.0000", "3.0000", true)
+        );
+    }
+
+    fn charged_back_engine() -> Engine {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(deposit(1, 2, "3")).unwrap();
+        engine.apply(deposit(1, 3, "4")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        engine.apply(dispute(1, 2)).unwrap();
+        engine.apply(chargeback(1, 1)).unwrap();
+        engine
+    }
+
+    #[test]
+    fn a_locked_account_rejects_deposits_and_changes_nothing() {
+        let mut engine = charged_back_engine();
+        assert_eq!(engine.apply(deposit(1, 4, "1")), Err(Rejection::Locked));
+        assert_eq!(
+            state(&engine, 1),
+            expected("4.0000", "3.0000", "7.0000", true)
+        );
+    }
+
+    #[test]
+    fn a_locked_account_rejects_withdrawals_and_changes_nothing() {
+        let mut engine = charged_back_engine();
+        assert_eq!(engine.apply(withdrawal(1, 4, "1")), Err(Rejection::Locked));
+        assert_eq!(
+            state(&engine, 1),
+            expected("4.0000", "3.0000", "7.0000", true)
+        );
+    }
+
+    #[test]
+    fn a_locked_account_still_resolves_disputes_on_earlier_deposits() {
+        let mut engine = charged_back_engine();
+        assert_eq!(engine.apply(resolve(1, 2)), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("7.0000", "0.0000", "7.0000", true)
+        );
+    }
+
+    #[test]
+    fn a_locked_account_still_disputes_and_charges_back_earlier_deposits() {
+        let mut engine = charged_back_engine();
+        assert_eq!(engine.apply(dispute(1, 3)), Ok(()));
+        assert_eq!(engine.apply(chargeback(1, 2)), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("0.0000", "4.0000", "4.0000", true)
+        );
     }
 }

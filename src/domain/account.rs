@@ -108,6 +108,21 @@ impl Account {
         })
     }
 
+    /// Held funds leave the account for good and it locks, even if total goes negative or it was already locked (README rules 2 and 6).
+    pub(crate) fn charge_back(self, deposit: Deposit) -> Result<Transition, Rejection> {
+        self.ensure_owns(deposit)?;
+        let charged_back = deposit.charge_back()?;
+        Ok(Transition {
+            account: Self {
+                held: debit(self.held, deposit.amount())?,
+                total: debit(self.total, deposit.amount())?,
+                locked: true,
+                ..self
+            },
+            deposit: charged_back,
+        })
+    }
+
     /// An account settles only its own deposits, so one client's row never moves another's funds (README rule 4).
     fn ensure_owns(self, deposit: Deposit) -> Result<(), Rejection> {
         if deposit.client() != self.client {
@@ -327,5 +342,64 @@ mod tests {
         let negative_held = account("0", &format!("-{max}"), &format!("-{max}"));
         let disputed = owned_by(1, "0.0002").dispute().unwrap();
         assert_eq!(negative_held.resolve(disputed), Err(Rejection::Overflow));
+    }
+
+    #[test]
+    fn a_chargeback_reverses_the_amount_and_marks_the_deposit_charged_back() {
+        let disputed = owned_by(1, "2").dispute().unwrap();
+        let expected = Transition {
+            account: locked_account("1", "0", "1"),
+            deposit: disputed.charge_back().unwrap(),
+        };
+        assert_eq!(account("1", "2", "3").charge_back(disputed), Ok(expected));
+    }
+
+    #[test]
+    fn a_chargeback_may_leave_total_negative() {
+        let disputed = owned_by(1, "10").dispute().unwrap();
+        let after = account("-10", "10", "0").charge_back(disputed);
+        assert_eq!(
+            after.map(|t| t.account),
+            Ok(locked_account("-10", "0", "-10"))
+        );
+    }
+
+    #[test]
+    fn a_locked_account_still_charges_back_its_disputes() {
+        let disputed = owned_by(1, "2").dispute().unwrap();
+        let after = locked_account("1", "5", "6").charge_back(disputed);
+        assert_eq!(after.map(|t| t.account), Ok(locked_account("1", "3", "4")));
+    }
+
+    #[test]
+    fn a_chargeback_that_would_overflow_is_rejected() {
+        let max = "922337203685477.5807";
+        let disputed = owned_by(1, "0.0002").dispute().unwrap();
+        let debt = account("0", "0.0002", &format!("-{max}"));
+        assert_eq!(debt.charge_back(disputed), Err(Rejection::Overflow));
+        let negative_held = account("0", &format!("-{max}"), "0");
+        assert_eq!(
+            negative_held.charge_back(disputed),
+            Err(Rejection::Overflow)
+        );
+    }
+
+    #[test]
+    fn a_deposit_that_cannot_be_charged_back_is_rejected() {
+        let after = account("3", "0", "3").charge_back(owned_by(1, "2"));
+        assert_eq!(after, Err(Rejection::NotDisputed));
+    }
+
+    #[test]
+    fn an_account_cannot_charge_back_another_clients_deposit() {
+        let disputed = owned_by(2, "2").dispute().unwrap();
+        let after = account("1", "2", "3").charge_back(disputed);
+        assert_eq!(after, Err(Rejection::ClientMismatch));
+    }
+
+    #[test]
+    fn ownership_is_checked_before_the_deposit_state() {
+        let after = account("3", "0", "3").charge_back(owned_by(2, "2"));
+        assert_eq!(after, Err(Rejection::ClientMismatch));
     }
 }

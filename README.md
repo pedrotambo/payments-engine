@@ -61,7 +61,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 - **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and an `Action` with one variant per row type. Only deposit and withdrawal actions carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
 - **Whitespace is trimmed once, by the CSV reader** (`csv::Trim::All`), so `deposit, 1, 1, 1.0` parses. `Amount` itself rejects surrounding spaces, so trimming happens in exactly one place.
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
-  - A deposit, dispute or resolve returns the new account together with the deposit's new state, so the engine stores both or neither.
+  - A deposit, dispute, resolve or chargeback returns the new account together with the deposit's new state, so the engine stores both or neither.
   - An account settles only deposits that carry its own client (rule 4).
 - **One global map from tx ID to a stored transaction.**
   - A deposit entry keeps its client, amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).

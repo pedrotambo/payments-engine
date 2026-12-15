@@ -9,6 +9,7 @@ enum DepositState {
     Undisputed,
     Disputed,
     Resolved,
+    ChargedBack,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +42,9 @@ impl Deposit {
                 state: DepositState::Disputed,
                 ..self
             }),
-            DepositState::Disputed | DepositState::Resolved => Err(Rejection::AlreadyDisputed),
+            DepositState::Disputed | DepositState::Resolved | DepositState::ChargedBack => {
+                Err(Rejection::AlreadyDisputed)
+            }
         }
     }
 
@@ -51,7 +54,21 @@ impl Deposit {
                 state: DepositState::Resolved,
                 ..self
             }),
-            DepositState::Undisputed | DepositState::Resolved => Err(Rejection::NotDisputed),
+            DepositState::Undisputed | DepositState::Resolved | DepositState::ChargedBack => {
+                Err(Rejection::NotDisputed)
+            }
+        }
+    }
+
+    pub(crate) fn charge_back(self) -> Result<Self, Rejection> {
+        match self.state {
+            DepositState::Disputed => Ok(Self {
+                state: DepositState::ChargedBack,
+                ..self
+            }),
+            DepositState::Undisputed | DepositState::Resolved | DepositState::ChargedBack => {
+                Err(Rejection::NotDisputed)
+            }
         }
     }
 }
@@ -109,5 +126,56 @@ mod tests {
             .and_then(Deposit::resolve)
             .and_then(Deposit::dispute);
         assert_eq!(again, Err(Rejection::AlreadyDisputed));
+    }
+
+    #[test]
+    fn a_disputed_deposit_becomes_charged_back() {
+        let charged_back = Deposit {
+            state: DepositState::ChargedBack,
+            ..deposit()
+        };
+        let after = deposit().dispute().and_then(Deposit::charge_back);
+        assert_eq!(after, Ok(charged_back));
+    }
+
+    #[test]
+    fn an_undisputed_deposit_cannot_be_charged_back() {
+        assert_eq!(deposit().charge_back(), Err(Rejection::NotDisputed));
+    }
+
+    #[test]
+    fn a_resolved_deposit_cannot_be_charged_back() {
+        let after = deposit()
+            .dispute()
+            .and_then(Deposit::resolve)
+            .and_then(Deposit::charge_back);
+        assert_eq!(after, Err(Rejection::NotDisputed));
+    }
+
+    #[test]
+    fn a_charged_back_deposit_cannot_be_charged_back_again() {
+        let twice = deposit()
+            .dispute()
+            .and_then(Deposit::charge_back)
+            .and_then(Deposit::charge_back);
+        assert_eq!(twice, Err(Rejection::NotDisputed));
+    }
+
+    #[test]
+    fn a_charged_back_deposit_cannot_be_disputed_again() {
+        let again = deposit()
+            .dispute()
+            .and_then(Deposit::charge_back)
+            .and_then(Deposit::dispute);
+        assert_eq!(again, Err(Rejection::AlreadyDisputed));
+    }
+
+    #[test]
+    fn a_charged_back_deposit_cannot_be_resolved() {
+        let after = deposit()
+            .dispute()
+            .and_then(Deposit::charge_back)
+            .and_then(Deposit::resolve);
+        assert_eq!(after, Err(Rejection::NotDisputed));
     }
 }

@@ -16,4 +16,5 @@ pub enum Action {
     Withdrawal(Amount),
     Dispute,
     Resolve,
+    Chargeback,
 }
