@@ -37,10 +37,15 @@ The input file is the only argument. Account states go to stdout; warnings and e
 9. **Accounts are created only by accepted rows.** A client whose rows were all rejected does not appear in the output.
    *Rejected:* creating an account for any row that names a client, the literal reading of "if a client doesn't exist create a new record". That would contradict rule 8.
 10. **Malformed rows are skipped, and processing continues.** Malformed means:
-    - an unknown type;
+    - an unknown type, including one in a different case such as `Deposit`;
     - a deposit or withdrawal with a missing amount, or an amount of zero or less;
     - an amount with more than four decimal places (rejected, never rounded);
-    - an amount on a dispute, resolve or chargeback.
+    - an amount on a dispute, resolve or chargeback (an empty amount column, as in the spec's examples, is not an amount);
+    - a client that is not a `u16` or a tx that is not a `u32`;
+    - fewer than three or more than four fields, or bytes that are not UTF-8.
+
+    Quotes have no special meaning, because the format never quotes fields, so a stray quote spoils only its own row.
+
 11. **Fatal errors stop the program with a non-zero exit code and nothing on stdout.** They are a missing argument, an unreadable file, and a missing or invalid header.
 
 ### Ordering and concurrency
