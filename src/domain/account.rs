@@ -23,7 +23,7 @@ pub struct Account {
 }
 
 impl Account {
-    pub(crate) fn new(client: ClientId) -> Self {
+    pub(super) fn new(client: ClientId) -> Self {
         Self {
             client,
             available: Balance::ZERO,
@@ -53,7 +53,7 @@ impl Account {
         self.locked
     }
 
-    pub(crate) fn deposit(self, amount: Amount) -> Result<Transition, Rejection> {
+    pub(super) fn deposit(self, amount: Amount) -> Result<Transition, Rejection> {
         self.ensure_unlocked()?;
         Ok(Transition {
             account: Self {
@@ -65,7 +65,7 @@ impl Account {
         })
     }
 
-    pub(crate) fn withdraw(self, amount: Amount) -> Result<Self, Rejection> {
+    pub(super) fn withdraw(self, amount: Amount) -> Result<Self, Rejection> {
         self.ensure_unlocked()?;
         // An overflow here means an even deeper debt, which is also insufficient funds.
         let available = self
@@ -81,7 +81,7 @@ impl Account {
     }
 
     /// Funds are held even if available goes negative or the account is locked (README rules 2 and 6).
-    pub(crate) fn dispute(self, deposit: Deposit) -> Result<Transition, Rejection> {
+    pub(super) fn dispute(self, deposit: Deposit) -> Result<Transition, Rejection> {
         self.ensure_owns(deposit)?;
         let disputed = deposit.dispute()?;
         Ok(Transition {
@@ -95,7 +95,7 @@ impl Account {
     }
 
     /// Closes a dispute even if the account is locked; a chargeback may leave total negative (README rules 2 and 6).
-    pub(crate) fn settle(
+    pub(super) fn settle(
         self,
         deposit: Deposit,
         settlement: Settlement,

@@ -2,15 +2,15 @@
 
 use std::str::FromStr;
 
-pub(crate) const DECIMALS: usize = 4;
-pub(crate) const UNITS_PER_WHOLE: u64 = 10_u64.pow(DECIMALS as u32);
+pub(super) const DECIMALS: usize = 4;
+pub(super) const UNITS_PER_WHOLE: u64 = 10_u64.pow(DECIMALS as u32);
 
 /// A transaction amount in units of 0.0001.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Amount(i64);
 
 impl Amount {
-    pub(crate) fn units(self) -> i64 {
+    pub(super) fn units(self) -> i64 {
         self.0
     }
 }
