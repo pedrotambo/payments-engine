@@ -1,4 +1,4 @@
-//! What a row asks the engine to do, already validated by whichever adapter read it.
+//! What a row asks the ledger to do, already validated by whichever adapter read it.
 
 use crate::domain::amount::Amount;
 use crate::domain::deposit::Settlement;
