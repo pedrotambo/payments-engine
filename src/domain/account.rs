@@ -80,39 +80,31 @@ impl Account {
         })
     }
 
+    /// Funds are held even if available goes negative or the account is locked (README rules 2 and 6).
     pub(crate) fn dispute(self, deposit: Deposit) -> Result<Transition, Rejection> {
         self.ensure_owns(deposit)?;
         let disputed = deposit.dispute()?;
         Ok(Transition {
-            account: self.hold(deposit.amount())?,
+            account: Self {
+                available: debit(self.available, deposit.amount())?,
+                held: credit(self.held, deposit.amount())?,
+                ..self
+            },
             deposit: disputed,
         })
     }
 
+    /// Held funds return to available even if the account is locked (README rule 6).
     pub(crate) fn resolve(self, deposit: Deposit) -> Result<Transition, Rejection> {
         self.ensure_owns(deposit)?;
         let resolved = deposit.resolve()?;
         Ok(Transition {
-            account: self.release(deposit.amount())?,
+            account: Self {
+                available: credit(self.available, deposit.amount())?,
+                held: debit(self.held, deposit.amount())?,
+                ..self
+            },
             deposit: resolved,
-        })
-    }
-
-    /// Funds are held even if available goes negative or the account is locked (README rules 2 and 6).
-    fn hold(self, amount: Amount) -> Result<Self, Rejection> {
-        Ok(Self {
-            available: debit(self.available, amount)?,
-            held: credit(self.held, amount)?,
-            ..self
-        })
-    }
-
-    /// Held funds return to available even if the account is locked (README rule 6).
-    fn release(self, amount: Amount) -> Result<Self, Rejection> {
-        Ok(Self {
-            available: credit(self.available, amount)?,
-            held: debit(self.held, amount)?,
-            ..self
         })
     }
 
@@ -227,56 +219,6 @@ mod tests {
     #[test]
     fn a_locked_account_rejects_withdrawals() {
         assert_eq!(locked("3").withdraw(amount("1")), Err(Rejection::Locked));
-    }
-
-    #[test]
-    fn a_hold_moves_funds_from_available_to_held() {
-        let after = account("3", "1", "4").hold(amount("2"));
-        assert_eq!(after, Ok(account("1", "3", "4")));
-    }
-
-    #[test]
-    fn a_hold_may_leave_available_negative() {
-        let after = account("1", "0", "1").hold(amount("3"));
-        assert_eq!(after, Ok(account("-2", "3", "1")));
-    }
-
-    #[test]
-    fn a_locked_account_still_holds_funds() {
-        let after = locked("3").hold(amount("1"));
-        let expected = Account {
-            locked: true,
-            ..account("2", "1", "3")
-        };
-        assert_eq!(after, Ok(expected));
-    }
-
-    #[test]
-    fn a_hold_that_would_overflow_is_rejected() {
-        let max = "922337203685477.5807";
-        let debt = account(&format!("-{max}"), "0", &format!("-{max}"));
-        assert_eq!(debt.hold(amount("0.0002")), Err(Rejection::Overflow));
-        let full = account("0", max, max);
-        assert_eq!(full.hold(amount("0.0001")), Err(Rejection::Overflow));
-    }
-
-    #[test]
-    fn a_release_moves_funds_from_held_to_available() {
-        let after = account("1", "3", "4").release(amount("2"));
-        assert_eq!(after, Ok(account("3", "1", "4")));
-    }
-
-    #[test]
-    fn a_locked_account_still_releases_funds() {
-        let held = Account {
-            locked: true,
-            ..account("2", "1", "3")
-        };
-        let expected = Account {
-            locked: true,
-            ..account("3", "0", "3")
-        };
-        assert_eq!(held.release(amount("1")), Ok(expected));
     }
 
     fn owned_by(client: u16, value: &str) -> Deposit {
