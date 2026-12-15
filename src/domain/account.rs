@@ -9,8 +9,8 @@ use crate::domain::rejection::Rejection;
 /// A deposit's new state and the account it leaves, so both are stored or neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Transition {
-    pub account: Account,
-    pub deposit: Deposit,
+    pub(super) account: Account,
+    pub(super) deposit: Deposit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
