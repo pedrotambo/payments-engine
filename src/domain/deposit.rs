@@ -21,22 +21,22 @@ pub enum Settlement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Deposit {
-    client: ClientId,
+    client_id: ClientId,
     amount: Amount,
     state: DepositState,
 }
 
 impl Deposit {
-    pub(super) fn new(client: ClientId, amount: Amount) -> Self {
+    pub(super) fn new(client_id: ClientId, amount: Amount) -> Self {
         Self {
-            client,
+            client_id,
             amount,
             state: DepositState::Undisputed,
         }
     }
 
-    pub fn client(&self) -> ClientId {
-        self.client
+    pub fn client_id(&self) -> ClientId {
+        self.client_id
     }
 
     pub fn amount(&self) -> Amount {

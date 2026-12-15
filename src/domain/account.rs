@@ -16,7 +16,7 @@ pub(super) struct Transition {
 /// What code outside the domain sees of an account: a copy, so changing it changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccountState {
-    pub client: ClientId,
+    pub client_id: ClientId,
     pub available: Balance,
     pub held: Balance,
     pub total: Balance,
@@ -25,7 +25,7 @@ pub struct AccountState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Account {
-    client: ClientId,
+    client_id: ClientId,
     available: Balance,
     held: Balance,
     total: Balance,
@@ -33,9 +33,9 @@ pub(super) struct Account {
 }
 
 impl Account {
-    pub(super) fn new(client: ClientId) -> Self {
+    pub(super) fn new(client_id: ClientId) -> Self {
         Self {
-            client,
+            client_id,
             available: Balance::ZERO,
             held: Balance::ZERO,
             total: Balance::ZERO,
@@ -45,7 +45,7 @@ impl Account {
 
     pub(super) fn state(&self) -> AccountState {
         AccountState {
-            client: self.client,
+            client_id: self.client_id,
             available: self.available,
             held: self.held,
             total: self.total,
@@ -61,7 +61,7 @@ impl Account {
                 total: credit(self.total, amount)?,
                 ..self
             },
-            deposit: Deposit::new(self.client, amount),
+            deposit: Deposit::new(self.client_id, amount),
         })
     }
 
@@ -124,7 +124,7 @@ impl Account {
 
     /// An account disputes and settles only its own deposits, so one client's row never moves another's funds (README rule 4).
     fn ensure_owns(self, deposit: Deposit) -> Result<(), Rejection> {
-        if deposit.client() != self.client {
+        if deposit.client_id() != self.client_id {
             return Err(Rejection::ClientMismatch);
         }
         Ok(())
@@ -166,7 +166,7 @@ mod tests {
 
     fn account(available: &str, held: &str, total: &str) -> Account {
         Account {
-            client: ClientId(1),
+            client_id: ClientId(1),
             available: balance(available),
             held: balance(held),
             total: balance(total),
@@ -236,8 +236,8 @@ mod tests {
         assert_eq!(locked("3").withdraw(amount("1")), Err(Rejection::Locked));
     }
 
-    fn owned_by(client: u16, value: &str) -> Deposit {
-        Deposit::new(ClientId(client), amount(value))
+    fn owned_by(client_id: u16, value: &str) -> Deposit {
+        Deposit::new(ClientId(client_id), amount(value))
     }
 
     #[test]

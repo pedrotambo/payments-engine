@@ -6,8 +6,8 @@ use crate::domain::id::{ClientId, TxId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Command {
-    pub client: ClientId,
-    pub tx: TxId,
+    pub client_id: ClientId,
+    pub tx_id: TxId,
     pub action: Action,
 }
 

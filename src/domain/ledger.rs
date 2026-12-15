@@ -24,33 +24,37 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn apply(&mut self, command: Command) -> Result<(), Rejection> {
-        let Command { client, tx, action } = command;
+        let Command {
+            client_id,
+            tx_id,
+            action,
+        } = command;
         let (account, transaction) = match action {
             Action::Deposit(amount) => {
-                self.ensure_unused(tx)?;
-                let Transition { account, deposit } = self.account(client).deposit(amount)?;
+                self.ensure_unused(tx_id)?;
+                let Transition { account, deposit } = self.account(client_id).deposit(amount)?;
                 (account, Transaction::Deposit(deposit))
             }
             Action::Withdrawal(amount) => {
-                self.ensure_unused(tx)?;
-                let account = self.account(client).withdraw(amount)?;
+                self.ensure_unused(tx_id)?;
+                let account = self.account(client_id).withdraw(amount)?;
                 (account, Transaction::Withdrawal)
             }
             Action::Dispute => {
-                let deposit = self.deposit_of(tx)?;
-                let Transition { account, deposit } = self.account(client).dispute(deposit)?;
+                let deposit = self.deposit_of(tx_id)?;
+                let Transition { account, deposit } = self.account(client_id).dispute(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
             Action::Settle(settlement) => {
-                let deposit = self.deposit_of(tx)?;
+                let deposit = self.deposit_of(tx_id)?;
                 let Transition { account, deposit } =
-                    self.account(client).settle(deposit, settlement)?;
+                    self.account(client_id).settle(deposit, settlement)?;
                 (account, Transaction::Deposit(deposit))
             }
         };
         // The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
-        self.accounts.insert(client, account);
-        self.transactions.insert(tx, transaction);
+        self.accounts.insert(client_id, account);
+        self.transactions.insert(tx_id, transaction);
         Ok(())
     }
 
@@ -59,27 +63,27 @@ impl Ledger {
     }
 
     /// IDs are unique across all clients (README rule 7).
-    fn ensure_unused(&self, tx: TxId) -> Result<(), Rejection> {
-        if self.transactions.contains_key(&tx) {
+    fn ensure_unused(&self, tx_id: TxId) -> Result<(), Rejection> {
+        if self.transactions.contains_key(&tx_id) {
             return Err(Rejection::DuplicateTx);
         }
         Ok(())
     }
 
     /// The deposit a dispute or its settlement refers to; only deposits can be disputed (README rule 1).
-    fn deposit_of(&self, tx: TxId) -> Result<Deposit, Rejection> {
-        match self.transactions.get(&tx) {
+    fn deposit_of(&self, tx_id: TxId) -> Result<Deposit, Rejection> {
+        match self.transactions.get(&tx_id) {
             None => Err(Rejection::UnknownTx),
             Some(Transaction::Withdrawal) => Err(Rejection::NotADeposit),
             Some(Transaction::Deposit(deposit)) => Ok(*deposit),
         }
     }
 
-    fn account(&self, client: ClientId) -> Account {
+    fn account(&self, client_id: ClientId) -> Account {
         self.accounts
-            .get(&client)
+            .get(&client_id)
             .copied()
-            .unwrap_or_else(|| Account::new(client))
+            .unwrap_or_else(|| Account::new(client_id))
     }
 }
 
@@ -100,50 +104,50 @@ mod tests {
         amount(&format!("{}.{:04}", units / 10_000, units % 10_000))
     }
 
-    fn deposit(client: u16, tx: u32, value: &str) -> Command {
+    fn deposit(client_id: u16, tx_id: u32, value: &str) -> Command {
         Command {
-            client: ClientId(client),
-            tx: TxId(tx),
+            client_id: ClientId(client_id),
+            tx_id: TxId(tx_id),
             action: Action::Deposit(amount(value)),
         }
     }
 
-    fn withdrawal(client: u16, tx: u32, value: &str) -> Command {
+    fn withdrawal(client_id: u16, tx_id: u32, value: &str) -> Command {
         Command {
-            client: ClientId(client),
-            tx: TxId(tx),
+            client_id: ClientId(client_id),
+            tx_id: TxId(tx_id),
             action: Action::Withdrawal(amount(value)),
         }
     }
 
-    fn dispute(client: u16, tx: u32) -> Command {
+    fn dispute(client_id: u16, tx_id: u32) -> Command {
         Command {
-            client: ClientId(client),
-            tx: TxId(tx),
+            client_id: ClientId(client_id),
+            tx_id: TxId(tx_id),
             action: Action::Dispute,
         }
     }
 
-    fn resolve(client: u16, tx: u32) -> Command {
+    fn resolve(client_id: u16, tx_id: u32) -> Command {
         Command {
-            client: ClientId(client),
-            tx: TxId(tx),
+            client_id: ClientId(client_id),
+            tx_id: TxId(tx_id),
             action: Action::Settle(Settlement::Resolve),
         }
     }
 
-    fn chargeback(client: u16, tx: u32) -> Command {
+    fn chargeback(client_id: u16, tx_id: u32) -> Command {
         Command {
-            client: ClientId(client),
-            tx: TxId(tx),
+            client_id: ClientId(client_id),
+            tx_id: TxId(tx_id),
             action: Action::Settle(Settlement::Chargeback),
         }
     }
 
-    fn state(ledger: &Ledger, client: u16) -> Option<(String, String, String, bool)> {
+    fn state(ledger: &Ledger, client_id: u16) -> Option<(String, String, String, bool)> {
         ledger
             .accounts()
-            .find(|account| account.client == ClientId(client))
+            .find(|account| account.client_id == ClientId(client_id))
             .map(|account| {
                 (
                     account.available.to_string(),
@@ -532,10 +536,10 @@ mod tests {
             1 => Just(Action::Settle(Settlement::Resolve)),
             1 => Just(Action::Settle(Settlement::Chargeback)),
         ];
-        let client = prop_oneof![4 => Just(None), 1 => (0..=2_u16).prop_map(Some)];
-        (1..=8_u16, client, action).prop_map(|(tx, client, action)| Command {
-            client: ClientId(client.unwrap_or(tx % 3)),
-            tx: TxId(tx.into()),
+        let client_id = prop_oneof![4 => Just(None), 1 => (0..=2_u16).prop_map(Some)];
+        (1..=8_u16, client_id, action).prop_map(|(tx_id, client_id, action)| Command {
+            client_id: ClientId(client_id.unwrap_or(tx_id % 3)),
+            tx_id: TxId(tx_id.into()),
             action,
         })
     }
