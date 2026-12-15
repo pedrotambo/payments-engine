@@ -407,8 +407,15 @@ mod tests {
     }
 
     #[test]
-    fn ownership_is_checked_before_the_deposit_state() {
+    fn a_settlement_checks_ownership_before_the_deposit_state() {
         let after = account("3", "0", "3").settle(owned_by(2, "2"), Chargeback);
+        assert_eq!(after, Err(Rejection::ClientMismatch));
+    }
+
+    #[test]
+    fn a_dispute_checks_ownership_before_the_deposit_state() {
+        let disputed = owned_by(2, "2").dispute().unwrap();
+        let after = account("1", "2", "3").dispute(disputed);
         assert_eq!(after, Err(Rejection::ClientMismatch));
     }
 }
