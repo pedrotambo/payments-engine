@@ -22,7 +22,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 4. **A dispute, resolve or chargeback must name the same client as the transaction it refers to.** Otherwise it is ignored, so one client's row can never move another client's funds.
 5. **Each deposit goes through `Undisputed -> Disputed -> Resolved | ChargedBack`.** Resolved and ChargedBack are final, so a transaction cannot be disputed twice. A resolve or chargeback on a transaction that is not under dispute is ignored.
    *Rejected:* returning to `Undisputed` after a resolve. That allows endless dispute cycles on one deposit.
-6. **A locked account rejects deposits and withdrawals.** Disputes, resolves and chargebacks on its earlier deposits are still processed. A freeze stops the client from moving money, not the bank from settling disputes.
+6. **A locked account rejects deposits and withdrawals.** Disputes, resolves and chargebacks on its earlier deposits are still processed. A freeze stops the client from moving money, not the bank from handling disputes.
    *Rejected:* ignoring every row after the chargeback.
 
 ### Transaction IDs
@@ -58,11 +58,11 @@ The input file is the only argument. Account states go to stdout; warnings and e
   - `Amount` is the amount on a row. It is always greater than zero, checked once when the row is parsed.
   - `Balance` is an account balance. It is signed, because balances may go negative (rule 2).
   - *Rejected:* `rust_decimal`. It takes twice the memory and accepts any precision, so amounts with more than four decimals would still need rejecting by hand.
-- **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and an `Action` with one variant per row type. Only deposit and withdrawal actions carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
+- **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and an `Action`: a deposit or a withdrawal with its amount, a dispute of an earlier deposit, or a `Settlement` of it (`Resolve` or `Chargeback`). Only deposits and withdrawals carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
 - **Whitespace is trimmed once, by the CSV reader** (`csv::Trim::All`), so `deposit, 1, 1, 1.0` parses. `Amount` itself rejects surrounding spaces, so trimming happens in exactly one place.
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
-  - A deposit, dispute, resolve or chargeback returns the new account together with the deposit's new state, so the engine stores both or neither.
-  - An account settles only deposits that carry its own client (rule 4).
+  - A deposit, dispute or settlement returns the new account together with the deposit's new state, so the engine stores both or neither.
+  - An account disputes and settles only deposits that carry its own client (rule 4).
 - **One global map from tx ID to a stored transaction.**
   - A deposit entry keeps its client, amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
   - A withdrawal entry keeps nothing else. It is stored only so its ID counts as used.

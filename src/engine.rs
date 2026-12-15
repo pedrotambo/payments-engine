@@ -33,14 +33,10 @@ impl Engine {
                 let Transition { account, deposit } = self.account(client).dispute(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
-            Action::Resolve => {
+            Action::Settle(settlement) => {
                 let deposit = self.deposit_of(tx)?;
-                let Transition { account, deposit } = self.account(client).resolve(deposit)?;
-                (account, Transaction::Deposit(deposit))
-            }
-            Action::Chargeback => {
-                let deposit = self.deposit_of(tx)?;
-                let Transition { account, deposit } = self.account(client).charge_back(deposit)?;
+                let Transition { account, deposit } =
+                    self.account(client).settle(deposit, settlement)?;
                 (account, Transaction::Deposit(deposit))
             }
         };
@@ -60,7 +56,7 @@ impl Engine {
         Ok(())
     }
 
-    /// The deposit a dispute, resolve or chargeback refers to; only deposits can be disputed (README rule 1).
+    /// The deposit a dispute or its settlement refers to; only deposits can be disputed (README rule 1).
     fn deposit_of(&self, tx: TxId) -> Result<Deposit, Rejection> {
         match self.transactions.get(&tx) {
             None => Err(Rejection::UnknownTx),
@@ -87,6 +83,7 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::domain::amount::Amount;
+    use crate::domain::deposit::Settlement;
 
     fn amount(text: &str) -> Amount {
         text.parse().unwrap()
@@ -120,7 +117,7 @@ mod tests {
         Command {
             client: ClientId(client),
             tx: TxId(tx),
-            action: Action::Resolve,
+            action: Action::Settle(Settlement::Resolve),
         }
     }
 
@@ -128,7 +125,7 @@ mod tests {
         Command {
             client: ClientId(client),
             tx: TxId(tx),
-            action: Action::Chargeback,
+            action: Action::Settle(Settlement::Chargeback),
         }
     }
 
