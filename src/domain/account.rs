@@ -38,10 +38,12 @@ impl Account {
     }
 
     pub(crate) fn withdraw(self, amount: Amount) -> Result<Self, Rejection> {
-        let available = debit(self.available, amount)?;
-        if available < Balance::ZERO {
-            return Err(Rejection::InsufficientFunds);
-        }
+        // An overflow here means an even deeper debt, which is also insufficient funds.
+        let available = self
+            .available
+            .checked_sub(amount)
+            .filter(|available| *available >= Balance::ZERO)
+            .ok_or(Rejection::InsufficientFunds)?;
         Ok(Self {
             available,
             total: debit(self.total, amount)?,
@@ -117,5 +119,14 @@ mod tests {
     fn held_funds_cannot_be_withdrawn() {
         let after = account("1", "2", "3").withdraw(amount("1.5"));
         assert_eq!(after, Err(Rejection::InsufficientFunds));
+    }
+
+    #[test]
+    fn a_withdrawal_from_a_deep_debt_is_insufficient_funds_not_overflow() {
+        let debt = account("-922337203685477.5807", "0", "-922337203685477.5807");
+        assert_eq!(
+            debt.withdraw(amount("0.0002")),
+            Err(Rejection::InsufficientFunds)
+        );
     }
 }
