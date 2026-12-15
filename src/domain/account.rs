@@ -4,6 +4,7 @@ use crate::domain::amount::Amount;
 use crate::domain::balance::Balance;
 use crate::domain::deposit::Deposit;
 use crate::domain::rejection::Rejection;
+use crate::domain::transaction::ClientId;
 
 /// A deposit's new state and the account it leaves, so both are stored or neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,8 +13,9 @@ pub struct Transition {
     pub deposit: Deposit,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Account {
+    client: ClientId,
     available: Balance,
     held: Balance,
     total: Balance,
@@ -21,6 +23,20 @@ pub struct Account {
 }
 
 impl Account {
+    pub(crate) fn new(client: ClientId) -> Self {
+        Self {
+            client,
+            available: Balance::ZERO,
+            held: Balance::ZERO,
+            total: Balance::ZERO,
+            locked: false,
+        }
+    }
+
+    pub fn client(&self) -> ClientId {
+        self.client
+    }
+
     pub fn available(&self) -> Balance {
         self.available
     }
@@ -37,12 +53,15 @@ impl Account {
         self.locked
     }
 
-    pub(crate) fn deposit(self, amount: Amount) -> Result<Self, Rejection> {
+    pub(crate) fn deposit(self, amount: Amount) -> Result<Transition, Rejection> {
         self.ensure_unlocked()?;
-        Ok(Self {
-            available: credit(self.available, amount)?,
-            total: credit(self.total, amount)?,
-            ..self
+        Ok(Transition {
+            account: Self {
+                available: credit(self.available, amount)?,
+                total: credit(self.total, amount)?,
+                ..self
+            },
+            deposit: Deposit::new(self.client, amount),
         })
     }
 
@@ -62,6 +81,7 @@ impl Account {
     }
 
     pub(crate) fn dispute(self, deposit: Deposit) -> Result<Transition, Rejection> {
+        self.ensure_owns(deposit)?;
         let disputed = deposit.dispute()?;
         Ok(Transition {
             account: self.hold(deposit.amount())?,
@@ -70,6 +90,7 @@ impl Account {
     }
 
     pub(crate) fn resolve(self, deposit: Deposit) -> Result<Transition, Rejection> {
+        self.ensure_owns(deposit)?;
         let resolved = deposit.resolve()?;
         Ok(Transition {
             account: self.release(deposit.amount())?,
@@ -93,6 +114,14 @@ impl Account {
             held: debit(self.held, amount)?,
             ..self
         })
+    }
+
+    /// An account settles only its own deposits, so one client's row never moves another's funds (README rule 4).
+    fn ensure_owns(self, deposit: Deposit) -> Result<(), Rejection> {
+        if deposit.client() != self.client {
+            return Err(Rejection::ClientMismatch);
+        }
+        Ok(())
     }
 
     /// A lock stops the client moving money, not the settling of disputes (README rule 6).
@@ -130,6 +159,7 @@ mod tests {
 
     fn account(available: &str, held: &str, total: &str) -> Account {
         Account {
+            client: ClientId(1),
             available: balance(available),
             held: balance(held),
             total: balance(total),
@@ -140,7 +170,7 @@ mod tests {
     #[test]
     fn a_deposit_credits_available_and_total() {
         let after = account("1", "2", "3").deposit(amount("2.5"));
-        assert_eq!(after, Ok(account("3.5", "2", "5.5")));
+        assert_eq!(after.map(|t| t.account), Ok(account("3.5", "2", "5.5")));
     }
 
     #[test]

@@ -20,8 +20,8 @@ impl Engine {
         let (account, transaction) = match action {
             Action::Deposit(amount) => {
                 self.ensure_unused(tx)?;
-                let account = self.account(client).deposit(amount)?;
-                (account, Transaction::Deposit(Deposit::new(client, amount)))
+                let Transition { account, deposit } = self.account(client).deposit(amount)?;
+                (account, Transaction::Deposit(deposit))
             }
             Action::Withdrawal(amount) => {
                 self.ensure_unused(tx)?;
@@ -29,24 +29,22 @@ impl Engine {
                 (account, Transaction::Withdrawal)
             }
             Action::Dispute => {
-                let deposit = self.deposit_of(tx, client)?;
+                let deposit = self.deposit_of(tx)?;
                 let Transition { account, deposit } = self.account(client).dispute(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
             Action::Resolve => {
-                let deposit = self.deposit_of(tx, client)?;
+                let deposit = self.deposit_of(tx)?;
                 let Transition { account, deposit } = self.account(client).resolve(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
         };
-        self.update(client, tx, account, transaction);
+        self.update(tx, account, transaction);
         Ok(())
     }
 
-    pub fn accounts(&self) -> impl Iterator<Item = (ClientId, &Account)> {
-        self.accounts
-            .iter()
-            .map(|(client, account)| (*client, account))
+    pub fn accounts(&self) -> impl Iterator<Item = &Account> {
+        self.accounts.values()
     }
 
     /// IDs are unique across all clients (README rule 7).
@@ -57,25 +55,25 @@ impl Engine {
         Ok(())
     }
 
-    /// The deposit a dispute or resolve refers to, which must belong to the same client (README rules 1 and 4).
-    fn deposit_of(&self, tx: TxId, client: ClientId) -> Result<Deposit, Rejection> {
+    /// The deposit a dispute or resolve refers to; only deposits can be disputed (README rule 1).
+    fn deposit_of(&self, tx: TxId) -> Result<Deposit, Rejection> {
         match self.transactions.get(&tx) {
             None => Err(Rejection::UnknownTx),
             Some(Transaction::Withdrawal) => Err(Rejection::NotADeposit),
-            Some(Transaction::Deposit(deposit)) if deposit.client() != client => {
-                Err(Rejection::ClientMismatch)
-            }
             Some(Transaction::Deposit(deposit)) => Ok(*deposit),
         }
     }
 
     fn account(&self, client: ClientId) -> Account {
-        self.accounts.get(&client).copied().unwrap_or_default()
+        self.accounts
+            .get(&client)
+            .copied()
+            .unwrap_or_else(|| Account::new(client))
     }
 
     /// The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
-    fn update(&mut self, client: ClientId, tx: TxId, account: Account, transaction: Transaction) {
-        self.accounts.insert(client, account);
+    fn update(&mut self, tx: TxId, account: Account, transaction: Transaction) {
+        self.accounts.insert(account.client(), account);
         self.transactions.insert(tx, transaction);
     }
 }
@@ -124,8 +122,8 @@ mod tests {
     fn state(engine: &Engine, client: u16) -> Option<(String, String, String, bool)> {
         engine
             .accounts()
-            .find(|(id, _)| *id == ClientId(client))
-            .map(|(_, account)| {
+            .find(|account| account.client() == ClientId(client))
+            .map(|account| {
                 (
                     account.available().to_string(),
                     account.held().to_string(),
