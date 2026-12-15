@@ -8,7 +8,7 @@ use crate::domain::deposit::Deposit;
 use crate::domain::rejection::Rejection;
 use crate::domain::transaction::{ClientId, Transaction, TxId};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Engine {
     accounts: HashMap<ClientId, Account>,
     transactions: HashMap<TxId, Transaction>,
@@ -83,10 +83,17 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::domain::amount::Amount;
+    use crate::domain::balance::Balance;
     use crate::domain::deposit::Settlement;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
 
     fn amount(text: &str) -> Amount {
         text.parse().unwrap()
+    }
+
+    fn amount_from_units(units: i64) -> Amount {
+        amount(&format!("{}.{:04}", units / 10_000, units % 10_000))
     }
 
     fn deposit(client: u16, tx: u32, value: &str) -> Command {
@@ -506,5 +513,55 @@ mod tests {
             state(&engine, 1),
             expected("0.0000", "4.0000", "4.0000", true)
         );
+    }
+
+    /// Few IDs, each owned by one client 4 times in 5, so dispute chains and locks happen and IDs repeat.
+    fn command() -> impl Strategy<Value = Command> {
+        let amounts = || {
+            prop_oneof![9 => 1..=1_000_000_i64, 1 => (i64::MAX - 10_000)..=i64::MAX]
+                .prop_map(amount_from_units)
+        };
+        let action = prop_oneof![
+            3 => amounts().prop_map(Action::Deposit),
+            2 => amounts().prop_map(Action::Withdrawal),
+            2 => Just(Action::Dispute),
+            1 => Just(Action::Settle(Settlement::Resolve)),
+            1 => Just(Action::Settle(Settlement::Chargeback)),
+        ];
+        let client = prop_oneof![4 => Just(None), 1 => (0..=2_u16).prop_map(Some)];
+        (1..=8_u16, client, action).prop_map(|(tx, client, action)| Command {
+            client: ClientId(client.unwrap_or(tx % 3)),
+            tx: TxId(tx.into()),
+            action,
+        })
+    }
+
+    fn units(balance: Balance) -> i128 {
+        balance.to_string().replace('.', "").parse().unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn every_account_keeps_total_equal_to_available_plus_held(commands in vec(command(), 1..=50)) {
+            let mut engine = Engine::default();
+            for command in commands {
+                let _ = engine.apply(command);
+                for account in engine.accounts() {
+                    let sum = units(account.available()).checked_add(units(account.held()));
+                    prop_assert_eq!(sum, Some(units(account.total())));
+                }
+            }
+        }
+
+        #[test]
+        fn a_rejected_command_leaves_the_engine_unchanged(commands in vec(command(), 1..=50)) {
+            let mut engine = Engine::default();
+            for command in commands {
+                let before = engine.clone();
+                if engine.apply(command).is_err() {
+                    prop_assert_eq!(&engine, &before);
+                }
+            }
+        }
     }
 }
