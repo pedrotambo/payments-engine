@@ -57,3 +57,65 @@ fn credit(balance: Balance, amount: Amount) -> Result<Balance, Rejection> {
 fn debit(balance: Balance, amount: Amount) -> Result<Balance, Rejection> {
     balance.checked_sub(amount).ok_or(Rejection::Overflow)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn amount(text: &str) -> Amount {
+        text.parse().unwrap()
+    }
+
+    fn balance(text: &str) -> Balance {
+        match text.strip_prefix('-') {
+            Some(magnitude) => Balance::ZERO.checked_sub(amount(magnitude)).unwrap(),
+            None if text == "0" => Balance::ZERO,
+            None => Balance::ZERO.checked_add(amount(text)).unwrap(),
+        }
+    }
+
+    fn account(available: &str, held: &str, total: &str) -> Account {
+        Account {
+            available: balance(available),
+            held: balance(held),
+            total: balance(total),
+            locked: false,
+        }
+    }
+
+    #[test]
+    fn a_deposit_credits_available_and_total() {
+        let after = account("1", "2", "3").deposit(amount("2.5"));
+        assert_eq!(after, Ok(account("3.5", "2", "5.5")));
+    }
+
+    #[test]
+    fn a_deposit_that_would_overflow_is_rejected() {
+        let full = account("922337203685477.5807", "0", "922337203685477.5807");
+        assert_eq!(full.deposit(amount("0.0001")), Err(Rejection::Overflow));
+    }
+
+    #[test]
+    fn a_withdrawal_debits_available_and_total() {
+        let after = account("3", "1", "4").withdraw(amount("1.25"));
+        assert_eq!(after, Ok(account("1.75", "1", "2.75")));
+    }
+
+    #[test]
+    fn a_withdrawal_may_take_all_available_funds() {
+        let after = account("3", "0", "3").withdraw(amount("3"));
+        assert_eq!(after, Ok(account("0", "0", "0")));
+    }
+
+    #[test]
+    fn a_withdrawal_beyond_available_funds_is_rejected() {
+        let after = account("3", "0", "3").withdraw(amount("3.0001"));
+        assert_eq!(after, Err(Rejection::InsufficientFunds));
+    }
+
+    #[test]
+    fn held_funds_cannot_be_withdrawn() {
+        let after = account("1", "2", "3").withdraw(amount("1.5"));
+        assert_eq!(after, Err(Rejection::InsufficientFunds));
+    }
+}

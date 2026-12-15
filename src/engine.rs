@@ -117,28 +117,6 @@ mod tests {
     }
 
     #[test]
-    fn a_withdrawal_debits_available_and_total() {
-        let mut engine = Engine::default();
-        engine.apply(deposit(1, 1, "3")).unwrap();
-        assert_eq!(engine.apply(withdrawal(1, 2, "1.25")), Ok(()));
-        assert_eq!(
-            state(&engine, 1),
-            expected("1.7500", "0.0000", "1.7500", false)
-        );
-    }
-
-    #[test]
-    fn a_withdrawal_may_take_all_available_funds() {
-        let mut engine = Engine::default();
-        engine.apply(deposit(1, 1, "3")).unwrap();
-        assert_eq!(engine.apply(withdrawal(1, 2, "3")), Ok(()));
-        assert_eq!(
-            state(&engine, 1),
-            expected("0.0000", "0.0000", "0.0000", false)
-        );
-    }
-
-    #[test]
     fn a_withdrawal_beyond_available_funds_is_rejected_and_changes_nothing() {
         let mut engine = Engine::default();
         engine.apply(deposit(1, 1, "3")).unwrap();
@@ -160,24 +138,5 @@ mod tests {
             Err(Rejection::InsufficientFunds)
         );
         assert_eq!(state(&engine, 1), None);
-    }
-
-    #[test]
-    fn a_deposit_that_would_overflow_is_rejected_and_changes_nothing() {
-        let mut engine = Engine::default();
-        engine.apply(deposit(1, 1, "922337203685477.5807")).unwrap();
-        assert_eq!(
-            engine.apply(deposit(1, 2, "0.0001")),
-            Err(Rejection::Overflow)
-        );
-        assert_eq!(
-            state(&engine, 1),
-            expected(
-                "922337203685477.5807",
-                "0.0000",
-                "922337203685477.5807",
-                false
-            )
-        );
     }
 }
