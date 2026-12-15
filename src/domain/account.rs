@@ -334,4 +334,56 @@ mod tests {
         let after = account("1", "2", "3").resolve(disputed);
         assert_eq!(after, Err(Rejection::ClientMismatch));
     }
+
+    fn locked_account(available: &str, held: &str, total: &str) -> Account {
+        Account {
+            locked: true,
+            ..account(available, held, total)
+        }
+    }
+
+    #[test]
+    fn a_dispute_may_leave_available_negative() {
+        let after = account("1", "0", "1").dispute(owned_by(1, "3"));
+        assert_eq!(after.map(|t| t.account), Ok(account("-2", "3", "1")));
+    }
+
+    #[test]
+    fn a_locked_account_still_disputes_its_deposits() {
+        let after = locked("3").dispute(owned_by(1, "1"));
+        assert_eq!(after.map(|t| t.account), Ok(locked_account("2", "1", "3")));
+    }
+
+    #[test]
+    fn a_dispute_that_would_overflow_is_rejected() {
+        let max = "922337203685477.5807";
+        let debt = account(&format!("-{max}"), "0", &format!("-{max}"));
+        assert_eq!(
+            debt.dispute(owned_by(1, "0.0002")),
+            Err(Rejection::Overflow)
+        );
+        let full = account("0", max, max);
+        assert_eq!(
+            full.dispute(owned_by(1, "0.0001")),
+            Err(Rejection::Overflow)
+        );
+    }
+
+    #[test]
+    fn a_locked_account_still_resolves_its_disputes() {
+        let disputed = owned_by(1, "1").dispute().unwrap();
+        let after = locked_account("2", "1", "3").resolve(disputed);
+        assert_eq!(after.map(|t| t.account), Ok(locked_account("3", "0", "3")));
+    }
+
+    #[test]
+    fn a_resolve_that_would_overflow_is_rejected() {
+        let max = "922337203685477.5807";
+        let full = account(max, "0.0001", max);
+        let disputed = owned_by(1, "0.0001").dispute().unwrap();
+        assert_eq!(full.resolve(disputed), Err(Rejection::Overflow));
+        let negative_held = account("0", &format!("-{max}"), &format!("-{max}"));
+        let disputed = owned_by(1, "0.0002").dispute().unwrap();
+        assert_eq!(negative_held.resolve(disputed), Err(Rejection::Overflow));
+    }
 }
