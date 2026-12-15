@@ -8,4 +8,6 @@ pub enum Rejection {
     Overflow,
     #[error("transaction id was already used")]
     DuplicateTx,
+    #[error("account is locked")]
+    Locked,
 }

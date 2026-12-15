@@ -30,6 +30,7 @@ impl Account {
     }
 
     pub(crate) fn deposit(self, amount: Amount) -> Result<Self, Rejection> {
+        self.ensure_unlocked()?;
         Ok(Self {
             available: credit(self.available, amount)?,
             total: credit(self.total, amount)?,
@@ -38,6 +39,7 @@ impl Account {
     }
 
     pub(crate) fn withdraw(self, amount: Amount) -> Result<Self, Rejection> {
+        self.ensure_unlocked()?;
         // An overflow here means an even deeper debt, which is also insufficient funds.
         let available = self
             .available
@@ -49,6 +51,14 @@ impl Account {
             total: debit(self.total, amount)?,
             ..self
         })
+    }
+
+    /// A lock stops the client moving money, not the settling of disputes (README rule 6).
+    fn ensure_unlocked(self) -> Result<(), Rejection> {
+        if self.locked {
+            return Err(Rejection::Locked);
+        }
+        Ok(())
     }
 }
 
@@ -128,5 +138,22 @@ mod tests {
             debt.withdraw(amount("0.0002")),
             Err(Rejection::InsufficientFunds)
         );
+    }
+
+    fn locked(available: &str) -> Account {
+        Account {
+            locked: true,
+            ..account(available, "0", available)
+        }
+    }
+
+    #[test]
+    fn a_locked_account_rejects_deposits() {
+        assert_eq!(locked("3").deposit(amount("1")), Err(Rejection::Locked));
+    }
+
+    #[test]
+    fn a_locked_account_rejects_withdrawals() {
+        assert_eq!(locked("3").withdraw(amount("1")), Err(Rejection::Locked));
     }
 }
