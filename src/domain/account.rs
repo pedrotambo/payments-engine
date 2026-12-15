@@ -1,8 +1,8 @@
 //! One client's balances; every change keeps total equal to available plus held.
 
-use crate::amount::Amount;
-use crate::balance::Balance;
-use crate::rejection::Rejection;
+use crate::domain::amount::Amount;
+use crate::domain::balance::Balance;
+use crate::domain::rejection::Rejection;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Account {

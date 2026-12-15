@@ -1,6 +1,6 @@
 //! The transactions the engine applies, already validated by whichever adapter read them.
 
-use crate::amount::Amount;
+use crate::domain::amount::Amount;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClientId(pub u16);

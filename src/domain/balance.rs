@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::amount::{Amount, DECIMALS, UNITS_PER_WHOLE};
+use crate::domain::amount::{Amount, DECIMALS, UNITS_PER_WHOLE};
 
 /// A balance in units of 0.0001.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]

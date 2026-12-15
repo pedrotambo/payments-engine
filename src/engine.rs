@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::account::Account;
-use crate::rejection::Rejection;
-use crate::transaction::{ClientId, Transaction};
+use crate::domain::account::Account;
+use crate::domain::rejection::Rejection;
+use crate::domain::transaction::{ClientId, Transaction};
 
 #[derive(Debug, Default)]
 pub struct Engine {
@@ -44,8 +44,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::amount::Amount;
-    use crate::transaction::TxId;
+    use crate::domain::amount::Amount;
+    use crate::domain::transaction::TxId;
 
     fn amount(text: &str) -> Amount {
         text.parse().unwrap()
