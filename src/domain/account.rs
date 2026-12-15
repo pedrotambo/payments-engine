@@ -278,4 +278,60 @@ mod tests {
         };
         assert_eq!(held.release(amount("1")), Ok(expected));
     }
+
+    fn owned_by(client: u16, value: &str) -> Deposit {
+        Deposit::new(ClientId(client), amount(value))
+    }
+
+    #[test]
+    fn a_deposit_is_recorded_as_owned_by_the_account() {
+        let after = account("0", "0", "0").deposit(amount("2"));
+        assert_eq!(after.map(|t| t.deposit), Ok(owned_by(1, "2")));
+    }
+
+    #[test]
+    fn a_dispute_holds_the_amount_and_marks_the_deposit_disputed() {
+        let deposit = owned_by(1, "2");
+        let expected = Transition {
+            account: account("1", "2", "3"),
+            deposit: deposit.dispute().unwrap(),
+        };
+        assert_eq!(account("3", "0", "3").dispute(deposit), Ok(expected));
+    }
+
+    #[test]
+    fn a_resolve_releases_the_amount_and_marks_the_deposit_resolved() {
+        let disputed = owned_by(1, "2").dispute().unwrap();
+        let expected = Transition {
+            account: account("3", "0", "3"),
+            deposit: disputed.resolve().unwrap(),
+        };
+        assert_eq!(account("1", "2", "3").resolve(disputed), Ok(expected));
+    }
+
+    #[test]
+    fn a_deposit_that_cannot_be_disputed_is_rejected() {
+        let disputed = owned_by(1, "2").dispute().unwrap();
+        let after = account("1", "2", "3").dispute(disputed);
+        assert_eq!(after, Err(Rejection::AlreadyDisputed));
+    }
+
+    #[test]
+    fn a_deposit_that_cannot_be_resolved_is_rejected() {
+        let after = account("3", "0", "3").resolve(owned_by(1, "2"));
+        assert_eq!(after, Err(Rejection::NotDisputed));
+    }
+
+    #[test]
+    fn an_account_cannot_dispute_another_clients_deposit() {
+        let after = account("3", "0", "3").dispute(owned_by(2, "2"));
+        assert_eq!(after, Err(Rejection::ClientMismatch));
+    }
+
+    #[test]
+    fn an_account_cannot_resolve_another_clients_deposit() {
+        let disputed = owned_by(2, "2").dispute().unwrap();
+        let after = account("1", "2", "3").resolve(disputed);
+        assert_eq!(after, Err(Rejection::ClientMismatch));
+    }
 }
