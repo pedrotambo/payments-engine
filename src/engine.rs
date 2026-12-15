@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::domain::account::Account;
+use crate::domain::account::{Account, Transition};
 use crate::domain::command::{Action, Command};
 use crate::domain::deposit::Deposit;
 use crate::domain::rejection::Rejection;
@@ -30,15 +30,13 @@ impl Engine {
             }
             Action::Dispute => {
                 let deposit = self.deposit_of(tx, client)?;
-                let disputed = deposit.dispute()?;
-                let account = self.account(client).hold(deposit.amount())?;
-                (account, Transaction::Deposit(disputed))
+                let Transition { account, deposit } = self.account(client).dispute(deposit)?;
+                (account, Transaction::Deposit(deposit))
             }
             Action::Resolve => {
                 let deposit = self.deposit_of(tx, client)?;
-                let resolved = deposit.resolve()?;
-                let account = self.account(client).release(deposit.amount())?;
-                (account, Transaction::Deposit(resolved))
+                let Transition { account, deposit } = self.account(client).resolve(deposit)?;
+                (account, Transaction::Deposit(deposit))
             }
         };
         self.update(client, tx, account, transaction);

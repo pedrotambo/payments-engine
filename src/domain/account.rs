@@ -1,8 +1,16 @@
-//! One client's balances; every change keeps total equal to available plus held.
+//! One client's balances and the deposit changes that move them; every change keeps total equal to available plus held.
 
 use crate::domain::amount::Amount;
 use crate::domain::balance::Balance;
+use crate::domain::deposit::Deposit;
 use crate::domain::rejection::Rejection;
+
+/// A deposit's new state and the account it leaves, so both are stored or neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transition {
+    pub account: Account,
+    pub deposit: Deposit,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Account {
@@ -53,8 +61,24 @@ impl Account {
         })
     }
 
+    pub(crate) fn dispute(self, deposit: Deposit) -> Result<Transition, Rejection> {
+        let disputed = deposit.dispute()?;
+        Ok(Transition {
+            account: self.hold(deposit.amount())?,
+            deposit: disputed,
+        })
+    }
+
+    pub(crate) fn resolve(self, deposit: Deposit) -> Result<Transition, Rejection> {
+        let resolved = deposit.resolve()?;
+        Ok(Transition {
+            account: self.release(deposit.amount())?,
+            deposit: resolved,
+        })
+    }
+
     /// Funds are held even if available goes negative or the account is locked (README rules 2 and 6).
-    pub(crate) fn hold(self, amount: Amount) -> Result<Self, Rejection> {
+    fn hold(self, amount: Amount) -> Result<Self, Rejection> {
         Ok(Self {
             available: debit(self.available, amount)?,
             held: credit(self.held, amount)?,
@@ -63,7 +87,7 @@ impl Account {
     }
 
     /// Held funds return to available even if the account is locked (README rule 6).
-    pub(crate) fn release(self, amount: Amount) -> Result<Self, Rejection> {
+    fn release(self, amount: Amount) -> Result<Self, Rejection> {
         Ok(Self {
             available: credit(self.available, amount)?,
             held: debit(self.held, amount)?,
