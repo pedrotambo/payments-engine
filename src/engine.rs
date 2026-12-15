@@ -1,10 +1,11 @@
-//! Applies transactions to client accounts, enforcing the business rules in the README.
+//! Applies commands to client accounts, enforcing the business rules in the README.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::domain::account::Account;
+use crate::domain::command::Command;
 use crate::domain::rejection::Rejection;
-use crate::domain::transaction::{ClientId, Transaction, TxId};
+use crate::domain::transaction::{ClientId, TxId};
 
 #[derive(Debug, Default)]
 pub struct Engine {
@@ -13,12 +14,12 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn apply(&mut self, transaction: Transaction) -> Result<(), Rejection> {
-        match transaction {
-            Transaction::Deposit { client, tx, amount } => {
+    pub fn apply(&mut self, command: Command) -> Result<(), Rejection> {
+        match command {
+            Command::Deposit { client, tx, amount } => {
                 self.apply_new(tx, client, |account| account.deposit(amount))
             }
-            Transaction::Withdrawal { client, tx, amount } => {
+            Command::Withdrawal { client, tx, amount } => {
                 self.apply_new(tx, client, |account| account.withdraw(amount))
             }
         }
@@ -30,7 +31,7 @@ impl Engine {
             .map(|(client, account)| (*client, account))
     }
 
-    /// Applies a transaction with its own ID, which must be unused across all clients (README rule 7).
+    /// Applies a command that brings its own transaction ID, which must be unused across all clients (README rule 7).
     fn apply_new(
         &mut self,
         tx: TxId,
@@ -66,16 +67,16 @@ mod tests {
         text.parse().unwrap()
     }
 
-    fn deposit(client: u16, tx: u32, value: &str) -> Transaction {
-        Transaction::Deposit {
+    fn deposit(client: u16, tx: u32, value: &str) -> Command {
+        Command::Deposit {
             client: ClientId(client),
             tx: TxId(tx),
             amount: amount(value),
         }
     }
 
-    fn withdrawal(client: u16, tx: u32, value: &str) -> Transaction {
-        Transaction::Withdrawal {
+    fn withdrawal(client: u16, tx: u32, value: &str) -> Command {
+        Command::Withdrawal {
             client: ClientId(client),
             tx: TxId(tx),
             amount: amount(value),

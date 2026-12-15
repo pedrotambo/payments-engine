@@ -3,5 +3,6 @@
 pub mod account;
 pub mod amount;
 pub mod balance;
+pub mod command;
 pub mod rejection;
 pub mod transaction;

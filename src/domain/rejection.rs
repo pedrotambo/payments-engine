@@ -1,4 +1,4 @@
-//! Why the engine refused a transaction; a refused transaction changes nothing.
+//! Why the engine refused a command; a refused command changes nothing.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Rejection {
