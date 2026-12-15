@@ -12,7 +12,7 @@ pub enum Rejection {
     Locked,
     #[error("transaction does not exist")]
     UnknownTx,
-    #[error("only deposits can be disputed")]
+    #[error("transaction is not a deposit")]
     NotADeposit,
     #[error("transaction belongs to another client")]
     ClientMismatch,
