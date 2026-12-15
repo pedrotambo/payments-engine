@@ -63,6 +63,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
   - A deposit, dispute or settlement returns the new account together with the deposit's new state, so the ledger stores both or neither.
   - An account disputes and settles only deposits that carry its own client (rule 4).
+- **`Ledger` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain can read accounts but not change them.
 - **One global map from tx ID to a stored transaction.**
   - A deposit entry keeps its client, amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
   - A withdrawal entry keeps nothing else. It is stored only so its ID counts as used.
