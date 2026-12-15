@@ -10,4 +10,12 @@ pub enum Rejection {
     DuplicateTx,
     #[error("account is locked")]
     Locked,
+    #[error("transaction does not exist")]
+    UnknownTx,
+    #[error("only deposits can be disputed")]
+    NotADeposit,
+    #[error("transaction belongs to another client")]
+    ClientMismatch,
+    #[error("transaction was already disputed")]
+    AlreadyDisputed,
 }

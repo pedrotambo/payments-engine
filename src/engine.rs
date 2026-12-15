@@ -1,32 +1,41 @@
 //! Applies commands to client accounts, enforcing the business rules in the README.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::domain::account::Account;
 use crate::domain::command::{Action, Command};
+use crate::domain::deposit::Deposit;
 use crate::domain::rejection::Rejection;
-use crate::domain::transaction::{ClientId, TxId};
+use crate::domain::transaction::{ClientId, Transaction, TxId};
 
 #[derive(Debug, Default)]
 pub struct Engine {
     accounts: HashMap<ClientId, Account>,
-    used_ids: HashSet<TxId>,
+    transactions: HashMap<TxId, Transaction>,
 }
 
 impl Engine {
     pub fn apply(&mut self, command: Command) -> Result<(), Rejection> {
         let Command { client, tx, action } = command;
-        let account = match action {
+        let (account, transaction) = match action {
             Action::Deposit(amount) => {
                 self.ensure_unused(tx)?;
-                self.account(client).deposit(amount)?
+                let account = self.account(client).deposit(amount)?;
+                (account, Transaction::Deposit(Deposit::new(client, amount)))
             }
             Action::Withdrawal(amount) => {
                 self.ensure_unused(tx)?;
-                self.account(client).withdraw(amount)?
+                let account = self.account(client).withdraw(amount)?;
+                (account, Transaction::Withdrawal)
+            }
+            Action::Dispute => {
+                let deposit = self.deposit_of(tx, client)?;
+                let disputed = deposit.dispute()?;
+                let account = self.account(client).hold(deposit.amount())?;
+                (account, Transaction::Deposit(disputed))
             }
         };
-        self.update(client, tx, account);
+        self.update(client, tx, account, transaction);
         Ok(())
     }
 
@@ -38,10 +47,22 @@ impl Engine {
 
     /// IDs are unique across all clients (README rule 7).
     fn ensure_unused(&self, tx: TxId) -> Result<(), Rejection> {
-        if self.used_ids.contains(&tx) {
+        if self.transactions.contains_key(&tx) {
             return Err(Rejection::DuplicateTx);
         }
         Ok(())
+    }
+
+    /// The deposit a dispute refers to, which must belong to the same client (README rules 1 and 4).
+    fn deposit_of(&self, tx: TxId, client: ClientId) -> Result<Deposit, Rejection> {
+        match self.transactions.get(&tx) {
+            None => Err(Rejection::UnknownTx),
+            Some(Transaction::Withdrawal) => Err(Rejection::NotADeposit),
+            Some(Transaction::Deposit(deposit)) if deposit.client() != client => {
+                Err(Rejection::ClientMismatch)
+            }
+            Some(Transaction::Deposit(deposit)) => Ok(*deposit),
+        }
     }
 
     fn account(&self, client: ClientId) -> Account {
@@ -49,9 +70,9 @@ impl Engine {
     }
 
     /// The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
-    fn update(&mut self, client: ClientId, tx: TxId, account: Account) {
+    fn update(&mut self, client: ClientId, tx: TxId, account: Account, transaction: Transaction) {
         self.accounts.insert(client, account);
-        self.used_ids.insert(tx);
+        self.transactions.insert(tx, transaction);
     }
 }
 
@@ -77,6 +98,14 @@ mod tests {
             client: ClientId(client),
             tx: TxId(tx),
             action: Action::Withdrawal(amount(value)),
+        }
+    }
+
+    fn dispute(client: u16, tx: u32) -> Command {
+        Command {
+            client: ClientId(client),
+            tx: TxId(tx),
+            action: Action::Dispute,
         }
     }
 
@@ -203,6 +232,77 @@ mod tests {
         assert_eq!(
             state(&engine, 1),
             expected("2.0000", "0.0000", "2.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_dispute_holds_the_deposited_amount() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(deposit(1, 2, "3")).unwrap();
+        assert_eq!(engine.apply(dispute(1, 1)), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("3.0000", "5.0000", "8.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_dispute_after_a_withdrawal_leaves_available_negative() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "10")).unwrap();
+        engine.apply(withdrawal(1, 2, "10")).unwrap();
+        assert_eq!(engine.apply(dispute(1, 1)), Ok(()));
+        assert_eq!(
+            state(&engine, 1),
+            expected("-10.0000", "10.0000", "0.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_dispute_on_an_unknown_transaction_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(engine.apply(dispute(1, 2)), Err(Rejection::UnknownTx));
+        assert_eq!(
+            state(&engine, 1),
+            expected("5.0000", "0.0000", "5.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_dispute_on_a_withdrawal_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(withdrawal(1, 2, "2")).unwrap();
+        assert_eq!(engine.apply(dispute(1, 2)), Err(Rejection::NotADeposit));
+        assert_eq!(
+            state(&engine, 1),
+            expected("3.0000", "0.0000", "3.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_dispute_from_another_client_is_rejected_and_creates_no_account() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(engine.apply(dispute(2, 1)), Err(Rejection::ClientMismatch));
+        assert_eq!(
+            state(&engine, 1),
+            expected("5.0000", "0.0000", "5.0000", false)
+        );
+        assert_eq!(state(&engine, 2), None);
+    }
+
+    #[test]
+    fn a_second_dispute_is_rejected_and_changes_nothing() {
+        let mut engine = Engine::default();
+        engine.apply(deposit(1, 1, "5")).unwrap();
+        engine.apply(dispute(1, 1)).unwrap();
+        assert_eq!(engine.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
+        assert_eq!(
+            state(&engine, 1),
+            expected("0.0000", "5.0000", "5.0000", false)
         );
     }
 }

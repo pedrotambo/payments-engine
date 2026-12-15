@@ -14,4 +14,5 @@ pub struct Command {
 pub enum Action {
     Deposit(Amount),
     Withdrawal(Amount),
+    Dispute,
 }

@@ -53,6 +53,15 @@ impl Account {
         })
     }
 
+    /// Funds are held even if available goes negative or the account is locked (README rules 2 and 6).
+    pub(crate) fn hold(self, amount: Amount) -> Result<Self, Rejection> {
+        Ok(Self {
+            available: debit(self.available, amount)?,
+            held: credit(self.held, amount)?,
+            ..self
+        })
+    }
+
     /// A lock stops the client moving money, not the settling of disputes (README rule 6).
     fn ensure_unlocked(self) -> Result<(), Rejection> {
         if self.locked {
@@ -155,5 +164,36 @@ mod tests {
     #[test]
     fn a_locked_account_rejects_withdrawals() {
         assert_eq!(locked("3").withdraw(amount("1")), Err(Rejection::Locked));
+    }
+
+    #[test]
+    fn a_hold_moves_funds_from_available_to_held() {
+        let after = account("3", "1", "4").hold(amount("2"));
+        assert_eq!(after, Ok(account("1", "3", "4")));
+    }
+
+    #[test]
+    fn a_hold_may_leave_available_negative() {
+        let after = account("1", "0", "1").hold(amount("3"));
+        assert_eq!(after, Ok(account("-2", "3", "1")));
+    }
+
+    #[test]
+    fn a_locked_account_still_holds_funds() {
+        let after = locked("3").hold(amount("1"));
+        let expected = Account {
+            locked: true,
+            ..account("2", "1", "3")
+        };
+        assert_eq!(after, Ok(expected));
+    }
+
+    #[test]
+    fn a_hold_that_would_overflow_is_rejected() {
+        let max = "922337203685477.5807";
+        let debt = account(&format!("-{max}"), "0", &format!("-{max}"));
+        assert_eq!(debt.hold(amount("0.0002")), Err(Rejection::Overflow));
+        let full = account("0", max, max);
+        assert_eq!(full.hold(amount("0.0001")), Err(Rejection::Overflow));
     }
 }
