@@ -51,7 +51,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 
 ### Ordering and concurrency
 
-12. **Each client's rows are applied in the order they arrive.** The input only guarantees order within a single file. If the engine served many concurrent streams sharing one bank, the order rows arrive in would be the truth. Real-time order across streams would have to be guaranteed upstream, for example by routing each client's rows through one stream.
+12. **Each client's rows are processed in the order they arrive.** The input only guarantees order within a single file. If the engine served many concurrent streams sharing one bank, the order rows arrive in would be the truth. Real-time order across streams would have to be guaranteed upstream, for example by routing each client's rows through one stream.
     *Rejected:* treating each stream as its own bank. A client's deposits and disputes may come from different sources.
 
 ### Output

@@ -25,7 +25,7 @@ pub fn run(input: impl Read, output: impl Write, mut warnings: impl Write) -> Re
         match command {
             Err(error) => writeln!(warnings, "line {line}: skipped: {error}")?,
             Ok(command) => {
-                if let Err(rejection) = bank.apply(command) {
+                if let Err(rejection) = bank.process(command) {
                     writeln!(warnings, "line {line}: rejected: {rejection}")?;
                 }
             }

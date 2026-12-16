@@ -22,7 +22,7 @@ pub struct Bank {
 }
 
 impl Bank {
-    pub fn apply(&mut self, command: Command) -> Result<(), Rejection> {
+    pub fn process(&mut self, command: Command) -> Result<(), Rejection> {
         let Command {
             client_id,
             tx_id,
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn a_deposit_creates_the_account_and_credits_available_and_total() {
         let mut bank = Bank::default();
-        assert_eq!(bank.apply(deposit(1, 1, "1.5")), Ok(()));
+        assert_eq!(bank.process(deposit(1, 1, "1.5")), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("1.5000", "0.0000", "1.5000", false)
@@ -178,9 +178,9 @@ mod tests {
     #[test]
     fn deposits_accumulate_per_client() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "1.5")).unwrap();
-        bank.apply(deposit(2, 2, "2")).unwrap();
-        bank.apply(deposit(1, 3, "0.0001")).unwrap();
+        bank.process(deposit(1, 1, "1.5")).unwrap();
+        bank.process(deposit(2, 2, "2")).unwrap();
+        bank.process(deposit(1, 3, "0.0001")).unwrap();
         assert_eq!(
             state(&bank, 1),
             expected("1.5001", "0.0000", "1.5001", false)
@@ -194,9 +194,9 @@ mod tests {
     #[test]
     fn a_withdrawal_beyond_available_funds_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "3")).unwrap();
+        bank.process(deposit(1, 1, "3")).unwrap();
         assert_eq!(
-            bank.apply(withdrawal(1, 2, "3.0001")),
+            bank.process(withdrawal(1, 2, "3.0001")),
             Err(Rejection::InsufficientFunds)
         );
         assert_eq!(
@@ -209,7 +209,7 @@ mod tests {
     fn a_rejected_withdrawal_does_not_create_the_account() {
         let mut bank = Bank::default();
         assert_eq!(
-            bank.apply(withdrawal(1, 1, "1")),
+            bank.process(withdrawal(1, 1, "1")),
             Err(Rejection::InsufficientFunds)
         );
         assert_eq!(state(&bank, 1), None);
@@ -218,8 +218,11 @@ mod tests {
     #[test]
     fn a_repeated_id_for_the_same_client_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "2")).unwrap();
-        assert_eq!(bank.apply(deposit(1, 1, "2")), Err(Rejection::DuplicateTx));
+        bank.process(deposit(1, 1, "2")).unwrap();
+        assert_eq!(
+            bank.process(deposit(1, 1, "2")),
+            Err(Rejection::DuplicateTx)
+        );
         assert_eq!(
             state(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
@@ -229,17 +232,20 @@ mod tests {
     #[test]
     fn a_repeated_id_for_another_client_is_rejected_and_creates_no_account() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "2")).unwrap();
-        assert_eq!(bank.apply(deposit(2, 1, "5")), Err(Rejection::DuplicateTx));
+        bank.process(deposit(1, 1, "2")).unwrap();
+        assert_eq!(
+            bank.process(deposit(2, 1, "5")),
+            Err(Rejection::DuplicateTx)
+        );
         assert_eq!(state(&bank, 2), None);
     }
 
     #[test]
     fn a_withdrawal_reusing_a_deposit_id_is_rejected() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "2")).unwrap();
+        bank.process(deposit(1, 1, "2")).unwrap();
         assert_eq!(
-            bank.apply(withdrawal(1, 1, "1")),
+            bank.process(withdrawal(1, 1, "1")),
             Err(Rejection::DuplicateTx)
         );
         assert_eq!(
@@ -252,10 +258,10 @@ mod tests {
     fn a_rejected_transaction_does_not_claim_its_id() {
         let mut bank = Bank::default();
         assert_eq!(
-            bank.apply(withdrawal(1, 1, "1")),
+            bank.process(withdrawal(1, 1, "1")),
             Err(Rejection::InsufficientFunds)
         );
-        assert_eq!(bank.apply(deposit(1, 1, "2")), Ok(()));
+        assert_eq!(bank.process(deposit(1, 1, "2")), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
@@ -265,9 +271,9 @@ mod tests {
     #[test]
     fn a_dispute_holds_the_deposited_amount() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(deposit(1, 2, "3")).unwrap();
-        assert_eq!(bank.apply(dispute(1, 1)), Ok(()));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(deposit(1, 2, "3")).unwrap();
+        assert_eq!(bank.process(dispute(1, 1)), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("3.0000", "5.0000", "8.0000", false)
@@ -277,9 +283,9 @@ mod tests {
     #[test]
     fn a_dispute_after_a_withdrawal_leaves_available_negative() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "10")).unwrap();
-        bank.apply(withdrawal(1, 2, "10")).unwrap();
-        assert_eq!(bank.apply(dispute(1, 1)), Ok(()));
+        bank.process(deposit(1, 1, "10")).unwrap();
+        bank.process(withdrawal(1, 2, "10")).unwrap();
+        assert_eq!(bank.process(dispute(1, 1)), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("-10.0000", "10.0000", "0.0000", false)
@@ -289,8 +295,8 @@ mod tests {
     #[test]
     fn a_dispute_on_an_unknown_transaction_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(bank.apply(dispute(1, 2)), Err(Rejection::UnknownTx));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.process(dispute(1, 2)), Err(Rejection::UnknownTx));
         assert_eq!(
             state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
@@ -300,9 +306,9 @@ mod tests {
     #[test]
     fn a_dispute_on_a_withdrawal_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(withdrawal(1, 2, "2")).unwrap();
-        assert_eq!(bank.apply(dispute(1, 2)), Err(Rejection::NotADeposit));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(withdrawal(1, 2, "2")).unwrap();
+        assert_eq!(bank.process(dispute(1, 2)), Err(Rejection::NotADeposit));
         assert_eq!(
             state(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", false)
@@ -312,8 +318,8 @@ mod tests {
     #[test]
     fn a_dispute_from_another_client_is_rejected_and_creates_no_account() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(bank.apply(dispute(2, 1)), Err(Rejection::ClientMismatch));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.process(dispute(2, 1)), Err(Rejection::ClientMismatch));
         assert_eq!(
             state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
@@ -324,9 +330,9 @@ mod tests {
     #[test]
     fn a_second_dispute_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        assert_eq!(bank.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        assert_eq!(bank.process(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
         assert_eq!(
             state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
@@ -336,10 +342,10 @@ mod tests {
     #[test]
     fn a_resolve_releases_the_held_funds() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(deposit(1, 2, "3")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        assert_eq!(bank.apply(resolve(1, 1)), Ok(()));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(deposit(1, 2, "3")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        assert_eq!(bank.process(resolve(1, 1)), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("8.0000", "0.0000", "8.0000", false)
@@ -349,8 +355,8 @@ mod tests {
     #[test]
     fn a_resolve_without_a_dispute_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(bank.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.process(resolve(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
             state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
@@ -360,10 +366,10 @@ mod tests {
     #[test]
     fn a_second_resolve_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        bank.apply(resolve(1, 1)).unwrap();
-        assert_eq!(bank.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        bank.process(resolve(1, 1)).unwrap();
+        assert_eq!(bank.process(resolve(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
             state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
@@ -373,10 +379,10 @@ mod tests {
     #[test]
     fn a_resolved_deposit_cannot_be_disputed_again() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        bank.apply(resolve(1, 1)).unwrap();
-        assert_eq!(bank.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        bank.process(resolve(1, 1)).unwrap();
+        assert_eq!(bank.process(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
         assert_eq!(
             state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
@@ -386,9 +392,9 @@ mod tests {
     #[test]
     fn a_resolve_from_another_client_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        assert_eq!(bank.apply(resolve(2, 1)), Err(Rejection::ClientMismatch));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        assert_eq!(bank.process(resolve(2, 1)), Err(Rejection::ClientMismatch));
         assert_eq!(
             state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
@@ -399,10 +405,10 @@ mod tests {
     #[test]
     fn a_chargeback_removes_the_held_funds_and_locks_the_account() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(deposit(1, 2, "3")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        assert_eq!(bank.apply(chargeback(1, 1)), Ok(()));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(deposit(1, 2, "3")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        assert_eq!(bank.process(chargeback(1, 1)), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", true)
@@ -412,10 +418,10 @@ mod tests {
     #[test]
     fn a_chargeback_after_a_withdrawal_leaves_the_client_owing_funds() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "10")).unwrap();
-        bank.apply(withdrawal(1, 2, "10")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        assert_eq!(bank.apply(chargeback(1, 1)), Ok(()));
+        bank.process(deposit(1, 1, "10")).unwrap();
+        bank.process(withdrawal(1, 2, "10")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        assert_eq!(bank.process(chargeback(1, 1)), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("-10.0000", "0.0000", "-10.0000", true)
@@ -425,8 +431,8 @@ mod tests {
     #[test]
     fn a_chargeback_without_a_dispute_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(bank.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.process(chargeback(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
             state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
@@ -436,9 +442,12 @@ mod tests {
     #[test]
     fn a_chargeback_from_another_client_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        assert_eq!(bank.apply(chargeback(2, 1)), Err(Rejection::ClientMismatch));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        assert_eq!(
+            bank.process(chargeback(2, 1)),
+            Err(Rejection::ClientMismatch)
+        );
         assert_eq!(
             state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
@@ -449,11 +458,11 @@ mod tests {
     #[test]
     fn a_second_chargeback_is_rejected_and_changes_nothing() {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(deposit(1, 2, "3")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        bank.apply(chargeback(1, 1)).unwrap();
-        assert_eq!(bank.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(deposit(1, 2, "3")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        bank.process(chargeback(1, 1)).unwrap();
+        assert_eq!(bank.process(chargeback(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
             state(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", true)
@@ -462,19 +471,19 @@ mod tests {
 
     fn charged_back_bank() -> Bank {
         let mut bank = Bank::default();
-        bank.apply(deposit(1, 1, "5")).unwrap();
-        bank.apply(deposit(1, 2, "3")).unwrap();
-        bank.apply(deposit(1, 3, "4")).unwrap();
-        bank.apply(dispute(1, 1)).unwrap();
-        bank.apply(dispute(1, 2)).unwrap();
-        bank.apply(chargeback(1, 1)).unwrap();
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(deposit(1, 2, "3")).unwrap();
+        bank.process(deposit(1, 3, "4")).unwrap();
+        bank.process(dispute(1, 1)).unwrap();
+        bank.process(dispute(1, 2)).unwrap();
+        bank.process(chargeback(1, 1)).unwrap();
         bank
     }
 
     #[test]
     fn a_locked_account_rejects_deposits_and_changes_nothing() {
         let mut bank = charged_back_bank();
-        assert_eq!(bank.apply(deposit(1, 4, "1")), Err(Rejection::Locked));
+        assert_eq!(bank.process(deposit(1, 4, "1")), Err(Rejection::Locked));
         assert_eq!(
             state(&bank, 1),
             expected("4.0000", "3.0000", "7.0000", true)
@@ -484,7 +493,7 @@ mod tests {
     #[test]
     fn a_locked_account_rejects_withdrawals_and_changes_nothing() {
         let mut bank = charged_back_bank();
-        assert_eq!(bank.apply(withdrawal(1, 4, "1")), Err(Rejection::Locked));
+        assert_eq!(bank.process(withdrawal(1, 4, "1")), Err(Rejection::Locked));
         assert_eq!(
             state(&bank, 1),
             expected("4.0000", "3.0000", "7.0000", true)
@@ -494,7 +503,7 @@ mod tests {
     #[test]
     fn a_locked_account_still_resolves_disputes_on_earlier_deposits() {
         let mut bank = charged_back_bank();
-        assert_eq!(bank.apply(resolve(1, 2)), Ok(()));
+        assert_eq!(bank.process(resolve(1, 2)), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("7.0000", "0.0000", "7.0000", true)
@@ -504,8 +513,8 @@ mod tests {
     #[test]
     fn a_locked_account_still_disputes_and_charges_back_earlier_deposits() {
         let mut bank = charged_back_bank();
-        assert_eq!(bank.apply(dispute(1, 3)), Ok(()));
-        assert_eq!(bank.apply(chargeback(1, 2)), Ok(()));
+        assert_eq!(bank.process(dispute(1, 3)), Ok(()));
+        assert_eq!(bank.process(chargeback(1, 2)), Ok(()));
         assert_eq!(
             state(&bank, 1),
             expected("0.0000", "4.0000", "4.0000", true)
@@ -541,7 +550,7 @@ mod tests {
         let mut bank = Bank::default();
         let results = commands
             .iter()
-            .map(|command| bank.apply(*command))
+            .map(|command| bank.process(*command))
             .collect();
         let mut accounts: Vec<_> = bank.accounts().collect();
         accounts.sort_by_key(|account| account.client_id);
@@ -558,7 +567,7 @@ mod tests {
         fn every_account_keeps_total_equal_to_available_plus_held(commands in vec(command(), 1..=50)) {
             let mut bank = Bank::default();
             for command in commands {
-                let _ = bank.apply(command);
+                let _ = bank.process(command);
                 for account in bank.accounts() {
                     let sum = units(account.available).checked_add(units(account.held));
                     prop_assert_eq!(sum, Some(units(account.total)));
