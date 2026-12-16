@@ -3,16 +3,19 @@
 use std::io::{Read, Write};
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::sync_channel;
-use std::thread;
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::thread::{self, ScopedJoinHandle};
 
 use crate::engine::partitioning::Partitioning;
 use crate::engine::router::{self, Router};
 use crate::engine::run_error::RunError;
 use crate::engine::transaction_processor::TransactionProcessor;
-use crate::engine::warning::WARNING_CHANNEL_CAPACITY;
+use crate::engine::warning::Warning;
 use crate::engine::{reader, worker};
 use crate::io;
+
+/// How many warnings the warning channel holds before a sender waits.
+pub const WARNING_CHANNEL_CAPACITY: usize = 1024;
 
 /// Like run, but reads each input on its own thread and processes each partition on its worker; a failing input only warns.
 pub fn run_concurrent<R: Read + Send>(
@@ -45,20 +48,12 @@ pub fn run_concurrent<R: Read + Send>(
             })
             .collect();
         drop((job_senders, warning_sender));
-        let written = warning_receiver
-            .iter()
-            .try_for_each(|warning| writeln!(warnings, "{warning}"));
+        let written = write_warnings(warning_receiver, &mut warnings);
         if written.is_err() {
             run_failed.store(true, Ordering::Relaxed);
         }
-        drop(warning_receiver);
-        for reader in readers {
-            reader.join().unwrap_or_else(|panic| resume_unwind(panic));
-        }
-        let mut processors = Vec::new();
-        for worker in workers {
-            processors.extend(worker.join().unwrap_or_else(|panic| resume_unwind(panic)));
-        }
+        readers.into_iter().for_each(join);
+        let processors: Vec<_> = workers.into_iter().flat_map(join).collect();
         written?;
         io::output::write(
             processors.iter().flat_map(TransactionProcessor::accounts),
@@ -67,6 +62,18 @@ pub fn run_concurrent<R: Read + Send>(
         warnings.flush()?;
         Ok(())
     })
+}
+
+/// Writes warnings until every sender is gone or a write fails; returning drops the receiver, so later sends fail.
+fn write_warnings(receiver: Receiver<Warning>, warnings: &mut impl Write) -> std::io::Result<()> {
+    receiver
+        .iter()
+        .try_for_each(|warning| writeln!(warnings, "{warning}"))
+}
+
+/// Waits for the thread and re-raises its panic, so a panic beats any error the run returns.
+fn join<T>(handle: ScopedJoinHandle<'_, T>) -> T {
+    handle.join().unwrap_or_else(|panic| resume_unwind(panic))
 }
 
 #[cfg(test)]

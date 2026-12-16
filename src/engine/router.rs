@@ -11,8 +11,8 @@ use crate::engine::warning::Origin;
 /// How many jobs a router gathers for one worker before sending them, so a send wakes the worker once per batch.
 pub const BATCH_SIZE: usize = 256;
 
-/// How many batches a worker's job channel holds before a router waits (4 × BATCH_SIZE = 1024 jobs).
-pub const JOB_CHANNEL_CAPACITY: usize = 4;
+/// How many batches a worker's job channel holds before a router waits: 1024 jobs.
+pub const JOB_CHANNEL_CAPACITY: usize = 1024 / BATCH_SIZE;
 
 /// One command for a worker, with the partition whose TransactionProcessor processes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

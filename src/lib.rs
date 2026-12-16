@@ -1,4 +1,4 @@
-//! Toy payments engine: applies transactions to client accounts.
+//! Toy payments engine: processes transactions into client accounts.
 
 mod domain;
 mod engine;

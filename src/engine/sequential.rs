@@ -7,7 +7,7 @@ use crate::engine::transaction_processor::TransactionProcessor;
 use crate::io;
 use crate::io::input::Row;
 
-/// Applies every row and writes the accounts at the end; each skipped or rejected row is one warning line.
+/// Processes every row and writes the accounts at the end; each skipped or rejected row is one warning line.
 pub fn run(input: impl Read, output: impl Write, mut warnings: impl Write) -> Result<(), RunError> {
     let mut processor = TransactionProcessor::default();
     for row in io::input::read(input)? {
@@ -56,7 +56,7 @@ mod tests {
     }
 
     #[test]
-    fn applies_rows_and_warns_once_per_skipped_or_rejected_row() {
+    fn processes_rows_and_warns_once_per_skipped_or_rejected_row() {
         let input = "type,client,tx,amount\n\
                      deposit,1,1,5.0\n\
                      bogus,1,2,1.0\n\

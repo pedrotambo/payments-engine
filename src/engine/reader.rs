@@ -55,9 +55,9 @@ mod tests {
     use super::*;
     use crate::domain::command::{Command, Kind};
     use crate::domain::id::{ClientId, TxId};
+    use crate::engine::concurrent::WARNING_CHANNEL_CAPACITY;
     use crate::engine::partitioning::{PartitionId, Partitioning};
     use crate::engine::router::{BATCH_SIZE, Batch, Job, job_channels};
-    use crate::engine::warning::WARNING_CHANNEL_CAPACITY;
 
     fn partitioning(partition_count: u16, worker_count: usize) -> Partitioning {
         Partitioning {
