@@ -12,7 +12,27 @@ The input file is the only argument. Account states go to stdout; warnings and e
 
 ## Design
 
-Three layers, with dependencies pointing inward: `main` → `engine` → `io` → `domain`.
+```
+                              ┌────────────────────────┐
+                              │  main: opens the file  │
+                              └────────────┬───────────┘
+                                           ▼
+┌────────────────┐            ┌────────────────────────┐            ┌────────────────┐
+│                │            │         engine         │            │                │
+│   io::input    │  Commands  │    sequential::run     │  accounts  │   io::output   │
+│ CSV → Command  ├───────────→│    concurrent::run     ├───────────→│ accounts → CSV │
+│                │            │  TransactionProcessor  │  warnings  │                │
+│                │            │                        ├──────┐     │                │
+└────────▲───────┘            └────────┬───────▲───────┘      │     └────────┬───────┘
+         │                     Command ▼       │ Rejection    ▼              ▼
+        CSV                   ┌────────┴───────┴───────┐   stderr         stdout
+                              │         domain         │
+                              │  ClientBook, Account,  │
+                              │  Deposit: every rule   │
+                              └────────────────────────┘
+```
+
+Dependencies point inward: `engine` uses `io` and `domain`, `io` builds `domain`'s `Command`s, and `domain` uses neither.
 
 - **`domain` holds every business rule.** Accounts, deposits and their dispute lifecycle, and the checks of rules 1–9 live here, free of CSV, files and threads.
 - **`io` is the CSV adapter.** It parses each row once, at the edge, into a `Command`, and writes the final accounts.
