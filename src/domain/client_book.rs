@@ -22,14 +22,11 @@ pub struct ClientBook {
 }
 
 impl ClientBook {
-    /// The only constructor, so a client exists only once a command for it is accepted (README rule 9).
-    pub fn open(client_id: ClientId, tx_id: TxId, kind: Kind) -> Result<Self, Rejection> {
-        let mut book = Self {
+    pub fn new(client_id: ClientId) -> Self {
+        Self {
             account: Account::new(client_id),
             transactions: HashMap::new(),
-        };
-        book.process(tx_id, kind)?;
-        Ok(book)
+        }
     }
 
     pub fn process(&mut self, tx_id: TxId, kind: Kind) -> Result<(), Rejection> {
@@ -101,7 +98,9 @@ mod tests {
     }
 
     fn book_with_deposit(value: &str) -> ClientBook {
-        ClientBook::open(ClientId(1), TxId(1), deposit(value)).unwrap()
+        let mut book = ClientBook::new(ClientId(1));
+        book.process(TxId(1), deposit(value)).unwrap();
+        book
     }
 
     fn balances(book: &ClientBook) -> (String, String, String, bool) {
@@ -124,9 +123,19 @@ mod tests {
     }
 
     #[test]
-    fn opening_with_a_deposit_credits_available_and_total() {
-        let book = ClientBook::open(ClientId(7), TxId(1), deposit("1.5")).unwrap();
+    fn a_new_book_holds_an_empty_unlocked_account() {
+        let book = ClientBook::new(ClientId(7));
         assert_eq!(book.snapshot().client_id, ClientId(7));
+        assert_eq!(
+            balances(&book),
+            expected("0.0000", "0.0000", "0.0000", false)
+        );
+    }
+
+    #[test]
+    fn a_deposit_credits_available_and_total() {
+        let mut book = ClientBook::new(ClientId(1));
+        assert_eq!(book.process(TxId(1), deposit("1.5")), Ok(()));
         assert_eq!(
             balances(&book),
             expected("1.5000", "0.0000", "1.5000", false)
@@ -134,11 +143,20 @@ mod tests {
     }
 
     #[test]
-    fn opening_with_a_rejected_command_gives_no_book() {
-        let withdrawal = ClientBook::open(ClientId(1), TxId(1), withdrawal("1"));
-        assert_eq!(withdrawal.err(), Some(Rejection::InsufficientFunds));
-        let dispute = ClientBook::open(ClientId(1), TxId(1), Kind::Dispute);
-        assert_eq!(dispute.err(), Some(Rejection::UnknownTx));
+    fn a_rejected_first_command_leaves_the_account_empty() {
+        let mut book = ClientBook::new(ClientId(1));
+        assert_eq!(
+            book.process(TxId(1), withdrawal("1")),
+            Err(Rejection::InsufficientFunds)
+        );
+        assert_eq!(
+            book.process(TxId(1), Kind::Dispute),
+            Err(Rejection::UnknownTx)
+        );
+        assert_eq!(
+            balances(&book),
+            expected("0.0000", "0.0000", "0.0000", false)
+        );
     }
 
     #[test]

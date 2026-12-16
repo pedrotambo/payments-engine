@@ -1,7 +1,6 @@
-//! Hands each command to its client's ClientBook, opening the book on the client's first accepted command.
+//! Hands each command to its client's ClientBook, opening the book on the first command naming the client (README rule 9).
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 
 use crate::domain::account::AccountSnapshot;
 use crate::domain::client_book::ClientBook;
@@ -22,13 +21,10 @@ impl TransactionProcessor {
             tx_id,
             kind,
         } = command;
-        match self.books.entry(client_id) {
-            Entry::Occupied(entry) => entry.into_mut().process(tx_id, kind),
-            Entry::Vacant(entry) => {
-                entry.insert(ClientBook::open(client_id, tx_id, kind)?);
-                Ok(())
-            }
-        }
+        self.books
+            .entry(client_id)
+            .or_insert_with(|| ClientBook::new(client_id))
+            .process(tx_id, kind)
     }
 
     pub fn accounts(&self) -> impl Iterator<Item = AccountSnapshot> {
@@ -147,13 +143,16 @@ mod tests {
     }
 
     #[test]
-    fn a_rejected_withdrawal_does_not_create_the_account() {
+    fn a_rejected_withdrawal_still_creates_an_empty_account() {
         let mut processor = TransactionProcessor::default();
         assert_eq!(
             processor.process(withdrawal(1, 1, "1")),
             Err(Rejection::InsufficientFunds)
         );
-        assert_eq!(snapshot(&processor, 1), None);
+        assert_eq!(
+            snapshot(&processor, 1),
+            expected("0.0000", "0.0000", "0.0000", false)
+        );
     }
 
     #[test]
@@ -184,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dispute_from_another_client_is_rejected_and_creates_no_account() {
+    fn a_dispute_from_another_client_is_rejected_and_creates_an_empty_account() {
         let mut processor = TransactionProcessor::default();
         processor.process(deposit(1, 1, "5")).unwrap();
         assert_eq!(processor.process(dispute(2, 1)), Err(Rejection::UnknownTx));
@@ -192,11 +191,14 @@ mod tests {
             snapshot(&processor, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
-        assert_eq!(snapshot(&processor, 2), None);
+        assert_eq!(
+            snapshot(&processor, 2),
+            expected("0.0000", "0.0000", "0.0000", false)
+        );
     }
 
     #[test]
-    fn a_resolve_from_another_client_is_rejected_and_changes_nothing() {
+    fn a_resolve_from_another_client_is_rejected_and_changes_no_balance() {
         let mut processor = TransactionProcessor::default();
         processor.process(deposit(1, 1, "5")).unwrap();
         processor.process(dispute(1, 1)).unwrap();
@@ -205,11 +207,14 @@ mod tests {
             snapshot(&processor, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
-        assert_eq!(snapshot(&processor, 2), None);
+        assert_eq!(
+            snapshot(&processor, 2),
+            expected("0.0000", "0.0000", "0.0000", false)
+        );
     }
 
     #[test]
-    fn a_chargeback_from_another_client_is_rejected_and_changes_nothing() {
+    fn a_chargeback_from_another_client_is_rejected_and_changes_no_balance() {
         let mut processor = TransactionProcessor::default();
         processor.process(deposit(1, 1, "5")).unwrap();
         processor.process(dispute(1, 1)).unwrap();
@@ -221,7 +226,10 @@ mod tests {
             snapshot(&processor, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
-        assert_eq!(snapshot(&processor, 2), None);
+        assert_eq!(
+            snapshot(&processor, 2),
+            expected("0.0000", "0.0000", "0.0000", false)
+        );
     }
 
     /// Few IDs, each owned by one client 4 times in 5, so dispute chains and locks happen and IDs repeat.
@@ -279,14 +287,29 @@ mod tests {
         }
 
         #[test]
-        fn removing_a_rejected_command_changes_no_other_outcome(commands in vec(command(), 1..=50)) {
+        fn every_client_named_by_a_command_has_one_account(commands in vec(command(), 1..=50)) {
+            let (_, accounts) = run(&commands);
+            let mut named: Vec<_> = commands.iter().map(|command| command.client_id).collect();
+            named.sort();
+            named.dedup();
+            let listed: Vec<_> = accounts.iter().map(|account| account.client_id).collect();
+            prop_assert_eq!(listed, named);
+        }
+
+        #[test]
+        fn removing_a_rejected_command_changes_no_other_result_and_no_balance(commands in vec(command(), 1..=50)) {
             let (results, accounts) = run(&commands);
             for (index, result) in results.iter().enumerate() {
                 if result.is_ok() {
                     continue;
                 }
-                let expected = (without(&results, index), accounts.clone());
-                prop_assert_eq!(run(&without(&commands, index)), expected);
+                let remaining = without(&commands, index);
+                let client_id = commands[index].client_id;
+                let mut expected_accounts = accounts.clone();
+                if remaining.iter().all(|command| command.client_id != client_id) {
+                    expected_accounts.retain(|account| account.client_id != client_id);
+                }
+                prop_assert_eq!(run(&remaining), (without(&results, index), expected_accounts));
             }
         }
     }

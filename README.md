@@ -99,10 +99,10 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 
 ### Rejected, skipped and fatal
 
-8. **A rejected row changes nothing and leaves no trace** beyond a warning on stderr. Rows are rejected for insufficient funds, a locked account, a repeated ID, an unknown transaction, an invalid dispute step or an overflow; a skipped row (rule 10) changes nothing either. A rejected row's ID stays free.
+8. **A rejected row changes no balance and records no transaction,** and it prints a warning on stderr. It can still create its client's empty account (rule 9). Rows are rejected for insufficient funds, a locked account, a repeated ID, an unknown transaction, an invalid dispute step or an overflow; a skipped row (rule 10) changes nothing either. A rejected row's ID stays free.
    *Not chosen:* reserving the IDs of failed withdrawals. Valid input gives the same output either way, and it adds a "seen but never applied" state.
-9. **Accounts are created only by accepted rows.** A client whose rows were all rejected is not in the output.
-   *Not chosen:* creating an account for any row that names a client, the literal reading of "if a client doesn't exist create a new record". It contradicts rule 8.
+9. **Every parsed row creates its client's account, even a rejected row.** The spec says "if a client doesn't exist create a new record" without conditions, so a client whose rows were all rejected is listed with zero balances. A skipped row (rule 10) creates nothing, because it never became a command.
+   *Not chosen:* creating accounts only from accepted rows, so a rejected row would leave no trace. That drops a record the spec says to create.
 10. **Malformed rows are skipped, and processing continues.** Malformed means:
     - an unknown type, including one in a different case such as `Deposit`;
     - a deposit or withdrawal with a missing amount, or an amount of zero or less;
@@ -137,13 +137,13 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 - **A command's shape matches its kind.** Only deposits and withdrawals carry an amount, so a dispute with one, or a deposit without one, cannot exist past the parser.
 - **A deposit's state is private.** Only its own `dispute`, `resolve` and `chargeback` move it, and they refuse any step outside rule 5.
 - **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute, resolve or chargeback returns the new account with the deposit's new state, so the book stores both or neither.
-- **A client exists only after an accepted command.** `ClientBook::open` is its only constructor and takes the client's first command, so rule 9 holds by construction.
+- **Every command reaches an account.** The processor opens the client's `ClientBook` before handing it the command, so a client is listed even if all its rows were rejected (rule 9).
 - **Code outside the domain reads an `AccountSnapshot`,** a copy it cannot use to change balances. The crate exports only `run` (the sequential run), the `concurrent` module (its `run` and `Partitioning`) and `RunError`.
 
 ### Tests
 
 - **Each rule has unit tests in the module that owns it.** `ClientBook` tests check the balances after every rejection.
-- **Property tests** run random command sequences, weighted so locked accounts, resolves, chargebacks and overflows actually happen. After every command, `total = available + held`; removing any rejected command changes no other result and no final balance (rule 8). Others check that balances print with four decimals and parse back, and that subtracting an added amount restores a balance.
+- **Property tests** run random command sequences, weighted so locked accounts, resolves, chargebacks and overflows actually happen. After every command, `total = available + held`; removing any rejected command changes no other result and no final balance (rule 8); every client a command names has exactly one account (rule 9). Others check that balances print with four decimals and parse back, and that subtracting an added amount restores a balance.
 - **Sample data runs through the real binary.** `tests/cli.rs` runs the built binary on each folder in `tests/fixtures/` (an input, its expected accounts and its expected warnings), as the grader does. The first case is the spec's example.
 - **Built test-first.** Each test was written before its code and seen failing for the expected reason; bugs planted one at a time then confirmed it catches them.
 

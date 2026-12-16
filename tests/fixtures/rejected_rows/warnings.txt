@@ -1,0 +1,3 @@
+line 3: rejected: insufficient available funds
+line 4: rejected: transaction does not exist
+line 5: skipped: amount has more than four decimal places
