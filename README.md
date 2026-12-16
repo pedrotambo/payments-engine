@@ -10,6 +10,53 @@ cargo run -- transactions.csv > accounts.csv
 
 The input file is the only argument. Account states go to stdout; warnings and errors go to stderr. Building needs Rust 1.85 or newer (edition 2024); the tests need 1.88, for `proptest`.
 
+## Design
+
+Three layers, with dependencies pointing inward: `main` → `engine` → `io` → `domain`.
+
+- **`domain` holds every business rule.** Accounts, deposits and their dispute lifecycle, and the checks of rules 1–9 live here, free of CSV, files and threads.
+- **`io` is the CSV adapter.** It parses each row once, at the edge, into a `Command`, and writes the final accounts.
+- **`engine` chooses the execution model** and connects `io` to `domain`: `sequential::run` or `concurrent::run`. Both hand each command to a `TransactionProcessor`, which keeps one `ClientBook` per client and passes the command to it. It holds no rules.
+
+### Sequential: `sequential::run`
+
+The binary's run, because it keeps warnings in line order and an invalid header fatal (rule 11). It streams the CSV one row at a time: each row is parsed into a `Command` and processed at once. All state is in memory, in hash maps: clients by ID, and each client's transactions by tx ID. Accounts are written when the input ends.
+
+### Concurrent: `concurrent::run`
+
+Reads many streams at once, as a server taking many TCP streams would. Clients are split into partitions, and partitions among workers. A property test splits the same rows across streams by client and checks that both runs write the same accounts.
+
+```
+stream 0 → reader + router ─┬→ channel → worker 0 → partitions 0, W, 2W, …
+stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+1, …
+   …                        └→ …
+```
+
+- **Clients map to fixed partitions, and partitions to workers.** A client's partition is `client_id % P`, and a partition's worker is `partition % W`. Each partition is one `TransactionProcessor`, touched only by its worker, so workers share no mutable state and take no locks. Global ID uniqueness is trusted (rule 7), so no worker needs another's IDs. `W` can change without remapping any client.
+  *Rejected:* one worker per partition (changing `W` would remap clients); one partition per client (65,536 processors, each with its own map).
+- **Each stream has its own reader thread and router.** The router sends each command to its worker's bounded channel, in batches of 256 (one command per send made a stream 5× slower: every send woke a parked worker). A worker processes its channel in order, so a client's rows from one stream keep their order; across streams, rule 12 applies.
+- **A failure stops as little as it can, and stdout gets all or nothing:**
+  - a stream that cannot be read, or has an invalid header, stops alone with `stream S: stopped: …`, and the run succeeds;
+  - a warning that cannot be written stops every stream, and the run returns the error;
+  - a panic in any thread reaches the caller;
+  - accounts are written only after every thread has finished.
+
+  *Limit:* readers check for a failed run between rows, so a reader blocked in `read()` on an idle socket keeps the run open.
+- **Warnings name their stream** (`stream 0, line 4: rejected: …`) and are not in line order: a reader reports a skipped row at once, and a worker reports a rejection when it processes that row's batch.
+
+### Domain model
+
+- **Money is a fixed-point `i64` counting units of 0.0001,** exact and checked for overflow, up to about 9.2 × 10¹⁴. `Amount` (on a row, always positive) and `Balance` (on an account, signed because of rule 2) are separate types.
+  *Rejected:* `rust_decimal`. It takes twice the memory and accepts any precision, so over-precise amounts would still need rejecting by hand.
+- **A `ClientBook` holds one client's account and transactions, and is the only way to change them.** No rule reaches past one client (rule 7), so the client is the unit of consistency. The book writes the account and the transaction together, after every check.
+- **Each client's transactions are one map by tx ID.** A deposit keeps its amount and `DepositState`; a withdrawal keeps nothing and is stored only so its ID counts as used. The same map serves the ID check (rule 7) and the dispute lookup (rules 1 and 4).
+
+### Dependencies
+
+- **`csv`** reads the input: it trims whitespace, accepts three or four fields per row, a byte-order mark and Windows line endings, and gives line numbers for warnings. Output doesn't use it, because no value ever needs quoting.
+- **`thiserror`** derives `Display` and `Error` for the error types at compile time.
+- **`proptest`** is used only by tests.
+
 ## Assumptions
 
 ### Transactions
@@ -60,22 +107,6 @@ The input file is the only argument. Account states go to stdout; warnings and e
 14. **Accounts come in no particular order,** as the spec allows: the writer prints them in the order it is given them.
     *Rejected:* sorting by client. Runs would be reproducible, but the spec doesn't ask for it.
 
-## Design
-
-- **Money is a fixed-point `i64` counting units of 0.0001,** exact and checked for overflow, up to about 9.2 × 10¹⁴. `Amount` (on a row, always positive) and `Balance` (on an account, signed because of rule 2) are separate types.
-  *Rejected:* `rust_decimal`. It takes twice the memory and accepts any precision, so over-precise amounts would still need rejecting by hand.
-- **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID and a `Kind` (a deposit or withdrawal with its amount, or a dispute, resolve or chargeback). Whitespace is trimmed once, by the CSV reader.
-- **A `ClientBook` holds one client's account and transactions, and is the only way to change them.** No rule reaches past one client (rule 7), so the client is the unit of consistency. The book writes the account and the transaction together, after every check.
-- **Each client's transactions are one map by tx ID.** A deposit keeps its amount and `DepositState`; a withdrawal keeps nothing and is stored only so its ID counts as used. The same map serves the ID check (rule 7) and the dispute lookup (rules 1 and 4).
-- **`TransactionProcessor`, in the engine, keeps one `ClientBook` per client** and hands each command to its client's book. It holds no rules.
-- **The rules are free of I/O.** Only the CSV layer and `main` read or write, so the rules are tested without files.
-
-### Dependencies
-
-- **`csv`** reads the input: it trims whitespace, accepts three or four fields per row, a byte-order mark and Windows line endings, and gives line numbers for warnings. Output doesn't use it, because no value ever needs quoting.
-- **`thiserror`** derives `Display` and `Error` for the error types at compile time.
-- **`proptest`** is used only by tests.
-
 ## Correctness
 
 ### Invalid states cannot be represented
@@ -98,8 +129,6 @@ The input file is the only argument. Account states go to stdout; warnings and e
 
 ## Efficiency
 
-The input is read as a stream, one row at a time. All state is kept in memory:
-
 | State | Worst case | Size |
 |---|---|---|
 | Accounts | 65,536 clients | about 2 MB |
@@ -111,31 +140,7 @@ The limit is the stored transactions: every deposit is kept, because any earlier
 
 ## Scaling
 
-The binary reads one file with `sequential::run`, which keeps warnings in line order and an invalid header fatal (rule 11). `concurrent::run` reads many streams at once, as a server taking many TCP streams would. A property test splits the same rows across streams by client and checks that both runs write the same accounts.
-
-### Many streams: `concurrent::run`
-
-```
-stream 0 → reader + router ─┬→ channel → worker 0 → partitions 0, W, 2W, …
-stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+1, …
-   …                        └→ …
-```
-
-- **Clients map to fixed partitions, and partitions to workers.** A client's partition is `client_id % P`, and a partition's worker is `partition % W`. Each partition is one `TransactionProcessor`, touched only by its worker, so workers share no mutable state and take no locks. Global ID uniqueness is trusted (rule 7), so no worker needs another's IDs. `W` can change without remapping any client.
-  *Rejected:* one worker per partition (changing `W` would remap clients); one partition per client (65,536 processors, each with its own map).
-- **Each stream has its own reader thread and router.** The router sends each command to its worker's bounded channel, in batches of 256 (one command per send made a stream 5× slower: every send woke a parked worker). A worker processes its channel in order, so a client's rows from one stream keep their order; across streams, rule 12 applies.
-- **A failure stops as little as it can, and stdout gets all or nothing:**
-  - a stream that cannot be read, or has an invalid header, stops alone with `stream S: stopped: …`, and the run succeeds;
-  - a warning that cannot be written stops every stream, and the run returns the error;
-  - a panic in any thread reaches the caller;
-  - accounts are written only after every thread has finished.
-
-  *Limit:* readers check for a failed run between rows, so a reader blocked in `read()` on an idle socket keeps the run open.
-- **Warnings name their stream** (`stream 0, line 4: rejected: …`) and are not in line order: a reader reports a skipped row at once, and a worker reports a rejection when it processes that row's batch.
-
-### A long-running server (not built)
-
-`concurrent::run` returns once every stream has ended. A server would keep its workers running:
+A long-running server is not built: `concurrent::run` returns once every stream has ended. A server would keep its workers running:
 - **Workers start once, and each new connection gets a router** over their channels.
 - **Readers become async tasks,** because a thread per connection doesn't reach thousands. The CSV reader is synchronous, so this needs an async line reader or a bridge to threads.
 - **A live stream sends its partial batches before a read that could block,** so a quiet client's rows don't wait for more traffic.
