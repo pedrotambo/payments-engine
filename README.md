@@ -70,7 +70,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 - **Whitespace is trimmed once, by the CSV reader** (`csv::Trim::All`), so `deposit, 1, 1, 1.0` parses. `Amount` itself rejects surrounding spaces, so trimming happens in exactly one place.
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
   - A deposit, dispute, resolve or chargeback returns the new account together with the deposit's new state, so the bank stores both or neither.
-- **`Bank` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain sees only an `AccountState`, a copy of an account's fields, so it can read balances but not change them.
+- **`Bank` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain sees only an `AccountSnapshot`, a copy of an account's fields, so it can read balances but not change them.
 - **One map from client and tx ID to a stored transaction.**
   - A deposit entry keeps its amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
   - A withdrawal entry keeps nothing else. It is stored only so its ID counts as used.
@@ -94,7 +94,7 @@ Most bugs are ruled out by the types before any test runs:
 - **A command's shape matches its kind.** Only deposits and withdrawals carry an amount, so a dispute with an amount, or a deposit without one, cannot exist past the parser.
 - **A deposit's state is private.** It moves only through its own `dispute`, `resolve` and `chargeback`, which refuse any step outside `Undisputed -> Disputed -> Resolved | ChargedBack`, so no code can set a final state back or skip a step.
 - **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute, resolve or chargeback returns the new account and the deposit's new state together, so the bank stores both or neither.
-- **Code outside the domain gets a copy,** an `AccountState`, so it can read balances but not change them. Only `run` and its error type are public.
+- **Code outside the domain gets a copy,** an `AccountSnapshot`, so it can read balances but not change them. Only `run` and its error type are public.
 
 ### Tests
 

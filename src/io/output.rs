@@ -2,15 +2,15 @@
 
 use std::io::{self, Write};
 
-use crate::domain::account::AccountState;
+use crate::domain::account::AccountSnapshot;
 
 /// Writes the header, one row per account, then flushes so a failed flush is reported, not dropped.
 pub fn write(
-    accounts: impl IntoIterator<Item = AccountState>,
+    accounts: impl IntoIterator<Item = AccountSnapshot>,
     mut output: impl Write,
 ) -> io::Result<()> {
     writeln!(output, "client,available,held,total,locked")?;
-    for AccountState {
+    for AccountSnapshot {
         client_id,
         available,
         held,
@@ -43,8 +43,8 @@ mod tests {
         }
     }
 
-    fn account(client_id: u16, available: &str, total: &str) -> AccountState {
-        AccountState {
+    fn account(client_id: u16, available: &str, total: &str) -> AccountSnapshot {
+        AccountSnapshot {
             client_id: ClientId(client_id),
             available: balance(available),
             held: Balance::ZERO,
@@ -53,7 +53,7 @@ mod tests {
         }
     }
 
-    fn written(accounts: &[AccountState]) -> String {
+    fn written(accounts: &[AccountSnapshot]) -> String {
         let mut output = Vec::new();
         write(accounts.iter().copied(), &mut output).unwrap();
         String::from_utf8(output).unwrap()
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn writes_each_field_in_its_column_with_negative_balances_and_locked() {
-        let state = AccountState {
+        let snapshot = AccountSnapshot {
             client_id: ClientId(7),
             available: balance("-10"),
             held: balance("3"),
@@ -97,7 +97,7 @@ mod tests {
             locked: true,
         };
         assert_eq!(
-            written(&[state]),
+            written(&[snapshot]),
             "client,available,held,total,locked\n7,-10.0000,3.0000,-7.0000,true\n"
         );
     }

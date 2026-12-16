@@ -15,7 +15,7 @@ pub(super) struct Transition {
 
 /// What code outside the domain sees of an account: a copy, so changing it changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AccountState {
+pub struct AccountSnapshot {
     pub client_id: ClientId,
     pub available: Balance,
     pub held: Balance,
@@ -43,8 +43,8 @@ impl Account {
         }
     }
 
-    pub(super) fn state(&self) -> AccountState {
-        AccountState {
+    pub(super) fn snapshot(&self) -> AccountSnapshot {
+        AccountSnapshot {
             client_id: self.client_id,
             available: self.available,
             held: self.held,

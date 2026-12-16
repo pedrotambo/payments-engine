@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::domain::account::{Account, AccountState, Transition};
+use crate::domain::account::{Account, AccountSnapshot, Transition};
 use crate::domain::command::{Command, Kind};
 use crate::domain::deposit::Deposit;
 use crate::domain::id::{ClientId, TxId};
@@ -62,8 +62,8 @@ impl Bank {
         Ok(())
     }
 
-    pub fn accounts(&self) -> impl Iterator<Item = AccountState> {
-        self.accounts.values().map(Account::state)
+    pub fn accounts(&self) -> impl Iterator<Item = AccountSnapshot> {
+        self.accounts.values().map(Account::snapshot)
     }
 
     /// IDs are checked per client; uniqueness across clients is the input's guarantee (README rule 7).
@@ -147,7 +147,7 @@ mod tests {
         }
     }
 
-    fn state(bank: &Bank, client_id: u16) -> Option<(String, String, String, bool)> {
+    fn snapshot(bank: &Bank, client_id: u16) -> Option<(String, String, String, bool)> {
         bank.accounts()
             .find(|account| account.client_id == ClientId(client_id))
             .map(|account| {
@@ -174,7 +174,7 @@ mod tests {
         let mut bank = Bank::default();
         assert_eq!(bank.process(deposit(1, 1, "1.5")), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("1.5000", "0.0000", "1.5000", false)
         );
     }
@@ -186,11 +186,11 @@ mod tests {
         bank.process(deposit(2, 2, "2")).unwrap();
         bank.process(deposit(1, 3, "0.0001")).unwrap();
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("1.5001", "0.0000", "1.5001", false)
         );
         assert_eq!(
-            state(&bank, 2),
+            snapshot(&bank, 2),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
@@ -204,7 +204,7 @@ mod tests {
             Err(Rejection::InsufficientFunds)
         );
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", false)
         );
     }
@@ -216,7 +216,7 @@ mod tests {
             bank.process(withdrawal(1, 1, "1")),
             Err(Rejection::InsufficientFunds)
         );
-        assert_eq!(state(&bank, 1), None);
+        assert_eq!(snapshot(&bank, 1), None);
     }
 
     #[test]
@@ -228,7 +228,7 @@ mod tests {
             Err(Rejection::DuplicateTx)
         );
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
@@ -239,7 +239,7 @@ mod tests {
         bank.process(deposit(1, 1, "2")).unwrap();
         assert_eq!(bank.process(deposit(2, 1, "5")), Ok(()));
         assert_eq!(
-            state(&bank, 2),
+            snapshot(&bank, 2),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
@@ -251,11 +251,11 @@ mod tests {
         bank.process(deposit(2, 1, "3")).unwrap();
         assert_eq!(bank.process(dispute(2, 1)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
         assert_eq!(
-            state(&bank, 2),
+            snapshot(&bank, 2),
             expected("0.0000", "3.0000", "3.0000", false)
         );
     }
@@ -269,7 +269,7 @@ mod tests {
             Err(Rejection::DuplicateTx)
         );
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
@@ -283,7 +283,7 @@ mod tests {
         );
         assert_eq!(bank.process(deposit(1, 1, "2")), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
@@ -295,7 +295,7 @@ mod tests {
         bank.process(deposit(1, 2, "3")).unwrap();
         assert_eq!(bank.process(dispute(1, 1)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("3.0000", "5.0000", "8.0000", false)
         );
     }
@@ -307,7 +307,7 @@ mod tests {
         bank.process(withdrawal(1, 2, "10")).unwrap();
         assert_eq!(bank.process(dispute(1, 1)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("-10.0000", "10.0000", "0.0000", false)
         );
     }
@@ -318,7 +318,7 @@ mod tests {
         bank.process(deposit(1, 1, "5")).unwrap();
         assert_eq!(bank.process(dispute(1, 2)), Err(Rejection::UnknownTx));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
@@ -330,7 +330,7 @@ mod tests {
         bank.process(withdrawal(1, 2, "2")).unwrap();
         assert_eq!(bank.process(dispute(1, 2)), Err(Rejection::NotADeposit));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", false)
         );
     }
@@ -341,10 +341,10 @@ mod tests {
         bank.process(deposit(1, 1, "5")).unwrap();
         assert_eq!(bank.process(dispute(2, 1)), Err(Rejection::UnknownTx));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
-        assert_eq!(state(&bank, 2), None);
+        assert_eq!(snapshot(&bank, 2), None);
     }
 
     #[test]
@@ -354,7 +354,7 @@ mod tests {
         bank.process(dispute(1, 1)).unwrap();
         assert_eq!(bank.process(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
     }
@@ -367,7 +367,7 @@ mod tests {
         bank.process(dispute(1, 1)).unwrap();
         assert_eq!(bank.process(resolve(1, 1)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("8.0000", "0.0000", "8.0000", false)
         );
     }
@@ -378,7 +378,7 @@ mod tests {
         bank.process(deposit(1, 1, "5")).unwrap();
         assert_eq!(bank.process(resolve(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
@@ -391,7 +391,7 @@ mod tests {
         bank.process(resolve(1, 1)).unwrap();
         assert_eq!(bank.process(resolve(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
@@ -404,7 +404,7 @@ mod tests {
         bank.process(resolve(1, 1)).unwrap();
         assert_eq!(bank.process(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
@@ -416,10 +416,10 @@ mod tests {
         bank.process(dispute(1, 1)).unwrap();
         assert_eq!(bank.process(resolve(2, 1)), Err(Rejection::UnknownTx));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
-        assert_eq!(state(&bank, 2), None);
+        assert_eq!(snapshot(&bank, 2), None);
     }
 
     #[test]
@@ -430,7 +430,7 @@ mod tests {
         bank.process(dispute(1, 1)).unwrap();
         assert_eq!(bank.process(chargeback(1, 1)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", true)
         );
     }
@@ -443,7 +443,7 @@ mod tests {
         bank.process(dispute(1, 1)).unwrap();
         assert_eq!(bank.process(chargeback(1, 1)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("-10.0000", "0.0000", "-10.0000", true)
         );
     }
@@ -454,7 +454,7 @@ mod tests {
         bank.process(deposit(1, 1, "5")).unwrap();
         assert_eq!(bank.process(chargeback(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
@@ -466,10 +466,10 @@ mod tests {
         bank.process(dispute(1, 1)).unwrap();
         assert_eq!(bank.process(chargeback(2, 1)), Err(Rejection::UnknownTx));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
-        assert_eq!(state(&bank, 2), None);
+        assert_eq!(snapshot(&bank, 2), None);
     }
 
     #[test]
@@ -481,7 +481,7 @@ mod tests {
         bank.process(chargeback(1, 1)).unwrap();
         assert_eq!(bank.process(chargeback(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", true)
         );
     }
@@ -502,7 +502,7 @@ mod tests {
         let mut bank = charged_back_bank();
         assert_eq!(bank.process(deposit(1, 4, "1")), Err(Rejection::Locked));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("4.0000", "3.0000", "7.0000", true)
         );
     }
@@ -512,7 +512,7 @@ mod tests {
         let mut bank = charged_back_bank();
         assert_eq!(bank.process(withdrawal(1, 4, "1")), Err(Rejection::Locked));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("4.0000", "3.0000", "7.0000", true)
         );
     }
@@ -522,7 +522,7 @@ mod tests {
         let mut bank = charged_back_bank();
         assert_eq!(bank.process(resolve(1, 2)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("7.0000", "0.0000", "7.0000", true)
         );
     }
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(bank.process(dispute(1, 3)), Ok(()));
         assert_eq!(bank.process(chargeback(1, 2)), Ok(()));
         assert_eq!(
-            state(&bank, 1),
+            snapshot(&bank, 1),
             expected("0.0000", "4.0000", "4.0000", true)
         );
     }
@@ -563,7 +563,7 @@ mod tests {
         balance.to_string().replace('.', "").parse().unwrap()
     }
 
-    fn run(commands: &[Command]) -> (Vec<Result<(), Rejection>>, Vec<AccountState>) {
+    fn run(commands: &[Command]) -> (Vec<Result<(), Rejection>>, Vec<AccountSnapshot>) {
         let mut bank = Bank::default();
         let results = commands
             .iter()
