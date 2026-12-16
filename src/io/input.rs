@@ -6,7 +6,6 @@ use csv::{ReaderBuilder, StringRecord, Trim};
 
 use crate::domain::amount::AmountError;
 use crate::domain::command::{Action, Command};
-use crate::domain::deposit::Settlement;
 use crate::domain::id::{ClientId, TxId};
 
 const HEADER: [&str; 4] = ["type", "client", "tx", "amount"];
@@ -122,8 +121,8 @@ fn parse(record: &StringRecord) -> Result<Command, RowError> {
         ("withdrawal", Some(amount)) => Action::Withdrawal(amount.parse()?),
         ("deposit" | "withdrawal", None) => return Err(RowError::MissingAmount),
         ("dispute", None) => Action::Dispute,
-        ("resolve", None) => Action::Settle(Settlement::Resolve),
-        ("chargeback", None) => Action::Settle(Settlement::Chargeback),
+        ("resolve", None) => Action::Resolve,
+        ("chargeback", None) => Action::Chargeback,
         ("dispute" | "resolve" | "chargeback", Some(_)) => {
             return Err(RowError::UnexpectedAmount);
         }
@@ -181,8 +180,8 @@ mod tests {
                 row(2, 1, 1, Action::Deposit(amount("1.0"))),
                 row(3, 2, 5, Action::Withdrawal(amount("3.0"))),
                 row(4, 1, 1, Action::Dispute),
-                row(5, 1, 1, Action::Settle(Settlement::Resolve)),
-                row(6, 1, 1, Action::Settle(Settlement::Chargeback)),
+                row(5, 1, 1, Action::Resolve),
+                row(6, 1, 1, Action::Chargeback),
             ]
         );
     }

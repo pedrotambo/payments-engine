@@ -2,7 +2,7 @@
 
 use crate::domain::amount::Amount;
 use crate::domain::balance::Balance;
-use crate::domain::deposit::{Deposit, Settlement};
+use crate::domain::deposit::Deposit;
 use crate::domain::id::ClientId;
 use crate::domain::rejection::Rejection;
 
@@ -93,30 +93,30 @@ impl Account {
         })
     }
 
-    /// Closes a dispute even if the account is locked; a chargeback may leave total negative (README rules 2 and 6).
-    pub(super) fn settle(
-        self,
-        deposit: Deposit,
-        settlement: Settlement,
-    ) -> Result<Transition, Rejection> {
-        let settled = deposit.settle(settlement)?;
-        let amount = deposit.amount();
-        let account = match settlement {
-            Settlement::Resolve => Self {
-                available: credit(self.available, amount)?,
-                held: debit(self.held, amount)?,
+    /// Releases held funds even if the account is locked (README rule 6).
+    pub(super) fn resolve(self, deposit: Deposit) -> Result<Transition, Rejection> {
+        let resolved = deposit.resolve()?;
+        Ok(Transition {
+            account: Self {
+                available: credit(self.available, deposit.amount())?,
+                held: debit(self.held, deposit.amount())?,
                 ..self
             },
-            Settlement::Chargeback => Self {
-                held: debit(self.held, amount)?,
-                total: debit(self.total, amount)?,
+            deposit: resolved,
+        })
+    }
+
+    /// Runs even if the account is already locked; it may leave total negative (README rules 2 and 6).
+    pub(super) fn chargeback(self, deposit: Deposit) -> Result<Transition, Rejection> {
+        let charged_back = deposit.chargeback()?;
+        Ok(Transition {
+            account: Self {
+                held: debit(self.held, deposit.amount())?,
+                total: debit(self.total, deposit.amount())?,
                 locked: true,
                 ..self
             },
-        };
-        Ok(Transition {
-            account,
-            deposit: settled,
+            deposit: charged_back,
         })
     }
 
@@ -140,7 +140,6 @@ fn debit(balance: Balance, amount: Amount) -> Result<Balance, Rejection> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Settlement::{Chargeback, Resolve};
 
     fn amount(text: &str) -> Amount {
         text.parse().unwrap()
@@ -251,12 +250,9 @@ mod tests {
         let disputed = deposit_of("2").dispute().unwrap();
         let expected = Transition {
             account: account("3", "0", "3"),
-            deposit: disputed.settle(Resolve).unwrap(),
+            deposit: disputed.resolve().unwrap(),
         };
-        assert_eq!(
-            account("1", "2", "3").settle(disputed, Resolve),
-            Ok(expected)
-        );
+        assert_eq!(account("1", "2", "3").resolve(disputed), Ok(expected));
     }
 
     #[test]
@@ -268,7 +264,7 @@ mod tests {
 
     #[test]
     fn a_deposit_that_cannot_be_resolved_is_rejected() {
-        let after = account("3", "0", "3").settle(deposit_of("2"), Resolve);
+        let after = account("3", "0", "3").resolve(deposit_of("2"));
         assert_eq!(after, Err(Rejection::NotDisputed));
     }
 
@@ -303,7 +299,7 @@ mod tests {
     #[test]
     fn a_locked_account_still_resolves_its_disputes() {
         let disputed = deposit_of("1").dispute().unwrap();
-        let after = locked_account("2", "1", "3").settle(disputed, Resolve);
+        let after = locked_account("2", "1", "3").resolve(disputed);
         assert_eq!(after.map(|t| t.account), Ok(locked_account("3", "0", "3")));
     }
 
@@ -312,13 +308,10 @@ mod tests {
         let max = "922337203685477.5807";
         let full = account(max, "0.0001", max);
         let disputed = deposit_of("0.0001").dispute().unwrap();
-        assert_eq!(full.settle(disputed, Resolve), Err(Rejection::Overflow));
+        assert_eq!(full.resolve(disputed), Err(Rejection::Overflow));
         let negative_held = account("0", &format!("-{max}"), &format!("-{max}"));
         let disputed = deposit_of("0.0002").dispute().unwrap();
-        assert_eq!(
-            negative_held.settle(disputed, Resolve),
-            Err(Rejection::Overflow)
-        );
+        assert_eq!(negative_held.resolve(disputed), Err(Rejection::Overflow));
     }
 
     #[test]
@@ -326,18 +319,15 @@ mod tests {
         let disputed = deposit_of("2").dispute().unwrap();
         let expected = Transition {
             account: locked_account("1", "0", "1"),
-            deposit: disputed.settle(Chargeback).unwrap(),
+            deposit: disputed.chargeback().unwrap(),
         };
-        assert_eq!(
-            account("1", "2", "3").settle(disputed, Chargeback),
-            Ok(expected)
-        );
+        assert_eq!(account("1", "2", "3").chargeback(disputed), Ok(expected));
     }
 
     #[test]
     fn a_chargeback_may_leave_total_negative() {
         let disputed = deposit_of("10").dispute().unwrap();
-        let after = account("-10", "10", "0").settle(disputed, Chargeback);
+        let after = account("-10", "10", "0").chargeback(disputed);
         assert_eq!(
             after.map(|t| t.account),
             Ok(locked_account("-10", "0", "-10"))
@@ -347,7 +337,7 @@ mod tests {
     #[test]
     fn a_locked_account_still_charges_back_its_disputes() {
         let disputed = deposit_of("2").dispute().unwrap();
-        let after = locked_account("1", "5", "6").settle(disputed, Chargeback);
+        let after = locked_account("1", "5", "6").chargeback(disputed);
         assert_eq!(after.map(|t| t.account), Ok(locked_account("1", "3", "4")));
     }
 
@@ -356,17 +346,14 @@ mod tests {
         let max = "922337203685477.5807";
         let disputed = deposit_of("0.0002").dispute().unwrap();
         let debt = account("0", "0.0002", &format!("-{max}"));
-        assert_eq!(debt.settle(disputed, Chargeback), Err(Rejection::Overflow));
+        assert_eq!(debt.chargeback(disputed), Err(Rejection::Overflow));
         let negative_held = account("0", &format!("-{max}"), "0");
-        assert_eq!(
-            negative_held.settle(disputed, Chargeback),
-            Err(Rejection::Overflow)
-        );
+        assert_eq!(negative_held.chargeback(disputed), Err(Rejection::Overflow));
     }
 
     #[test]
     fn a_deposit_that_cannot_be_charged_back_is_rejected() {
-        let after = account("3", "0", "3").settle(deposit_of("2"), Chargeback);
+        let after = account("3", "0", "3").chargeback(deposit_of("2"));
         assert_eq!(after, Err(Rejection::NotDisputed));
     }
 }

@@ -44,10 +44,15 @@ impl Bank {
                 let Transition { account, deposit } = self.account(client_id).dispute(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
-            Action::Settle(settlement) => {
+            Action::Resolve => {
+                let deposit = self.deposit_of(client_id, tx_id)?;
+                let Transition { account, deposit } = self.account(client_id).resolve(deposit)?;
+                (account, Transaction::Deposit(deposit))
+            }
+            Action::Chargeback => {
                 let deposit = self.deposit_of(client_id, tx_id)?;
                 let Transition { account, deposit } =
-                    self.account(client_id).settle(deposit, settlement)?;
+                    self.account(client_id).chargeback(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
         };
@@ -69,7 +74,7 @@ impl Bank {
         Ok(())
     }
 
-    /// The deposit a dispute or its settlement refers to; only deposits can be disputed (README rule 1).
+    /// The deposit a dispute, resolve or chargeback refers to; only deposits can be disputed (README rule 1).
     fn deposit_of(&self, client_id: ClientId, tx_id: TxId) -> Result<Deposit, Rejection> {
         match self.transactions.get(&(client_id, tx_id)) {
             None => Err(Rejection::UnknownTx),
@@ -91,7 +96,6 @@ mod tests {
     use super::*;
     use crate::domain::amount::Amount;
     use crate::domain::balance::Balance;
-    use crate::domain::deposit::Settlement;
     use proptest::collection::vec;
     use proptest::prelude::*;
 
@@ -131,7 +135,7 @@ mod tests {
         Command {
             client_id: ClientId(client_id),
             tx_id: TxId(tx_id),
-            action: Action::Settle(Settlement::Resolve),
+            action: Action::Resolve,
         }
     }
 
@@ -139,7 +143,7 @@ mod tests {
         Command {
             client_id: ClientId(client_id),
             tx_id: TxId(tx_id),
-            action: Action::Settle(Settlement::Chargeback),
+            action: Action::Chargeback,
         }
     }
 
@@ -544,8 +548,8 @@ mod tests {
             3 => amounts().prop_map(Action::Deposit),
             2 => amounts().prop_map(Action::Withdrawal),
             2 => Just(Action::Dispute),
-            1 => Just(Action::Settle(Settlement::Resolve)),
-            1 => Just(Action::Settle(Settlement::Chargeback)),
+            1 => Just(Action::Resolve),
+            1 => Just(Action::Chargeback),
         ];
         let client_id = prop_oneof![4 => Just(None), 1 => (0..=2_u16).prop_map(Some)];
         (1..=8_u16, client_id, action).prop_map(|(tx_id, client_id, action)| Command {

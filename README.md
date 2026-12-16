@@ -66,10 +66,10 @@ The input file is the only argument. Account states go to stdout; warnings and e
   - `Amount` is the amount on a row. It is always greater than zero, checked once when the row is parsed.
   - `Balance` is an account balance. It is signed, because balances may go negative (rule 2).
   - *Rejected:* `rust_decimal`. It takes twice the memory and accepts any precision, so amounts with more than four decimals would still need rejecting by hand.
-- **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and an `Action`: a deposit or a withdrawal with its amount, a dispute of an earlier deposit, or a `Settlement` of it (`Resolve` or `Chargeback`). Only deposits and withdrawals carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
+- **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and an `Action`: a deposit or a withdrawal with its amount, or a dispute, resolve or chargeback of an earlier deposit. Only deposits and withdrawals carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
 - **Whitespace is trimmed once, by the CSV reader** (`csv::Trim::All`), so `deposit, 1, 1, 1.0` parses. `Amount` itself rejects surrounding spaces, so trimming happens in exactly one place.
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
-  - A deposit, dispute or settlement returns the new account together with the deposit's new state, so the bank stores both or neither.
+  - A deposit, dispute, resolve or chargeback returns the new account together with the deposit's new state, so the bank stores both or neither.
 - **`Bank` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain sees only an `AccountState`, a copy of an account's fields, so it can read balances but not change them.
 - **One map from client and tx ID to a stored transaction.**
   - A deposit entry keeps its amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
@@ -92,14 +92,14 @@ Most bugs are ruled out by the types before any test runs:
 - **An amount and a balance are different types.** `Amount` is positive and `Balance` is signed, and a balance only changes by adding or subtracting an amount through checked arithmetic, so it cannot overflow silently.
 - **`ClientId` and `TxId` are distinct types,** so a client cannot be passed where a transaction ID is expected.
 - **A command's shape matches its kind.** Only deposits and withdrawals carry an amount, so a dispute with an amount, or a deposit without one, cannot exist past the parser.
-- **A deposit's state is private.** It moves only through its own `dispute` and `settle`, which refuse any step outside `Undisputed -> Disputed -> Resolved | ChargedBack`, so no code can set a final state back or skip a step.
-- **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute or settlement returns the new account and the deposit's new state together, so the bank stores both or neither.
+- **A deposit's state is private.** It moves only through its own `dispute`, `resolve` and `chargeback`, which refuse any step outside `Undisputed -> Disputed -> Resolved | ChargedBack`, so no code can set a final state back or skip a step.
+- **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute, resolve or chargeback returns the new account and the deposit's new state together, so the bank stores both or neither.
 - **Code outside the domain gets a copy,** an `AccountState`, so it can read balances but not change them. Only `run` and its error type are public.
 
 ### Tests
 
 - **Each rule has unit tests in the module that owns it.** Bank tests check the balances after every rejection (rule 8).
-- **Property tests** (`proptest`) run random command sequences over a few clients and IDs, weighted so locked accounts, settlements and overflows actually happen. After every command, `total = available + held`. Removing any rejected command from a sequence changes no other command's result and no final balance, so a rejected command changes nothing (rule 8). Others check that every balance prints with exactly four decimals, that a positive balance parses back to the same amount, and that subtracting an added amount restores a balance.
+- **Property tests** (`proptest`) run random command sequences over a few clients and IDs, weighted so locked accounts, resolves, chargebacks and overflows actually happen. After every command, `total = available + held`. Removing any rejected command from a sequence changes no other command's result and no final balance, so a rejected command changes nothing (rule 8). Others check that every balance prints with exactly four decimals, that a positive balance parses back to the same amount, and that subtracting an added amount restores a balance.
 - **Sample data runs through the real binary.** Each folder in `tests/fixtures/` holds an input, its expected accounts and its expected warnings, and `tests/cli.rs` runs the built binary on every folder, as the grader does. The first case is the spec's example.
 - **Built test-first (TDD).** Each test was written before its code and seen failing for the expected reason, first against a stub that did nothing, then against bugs planted one at a time, to confirm it catches them.
 
