@@ -100,7 +100,7 @@ Most bugs are ruled out by the types before any test runs:
 ### Tests
 
 - **Each rule has unit tests in the module that owns it.** Bank tests check the balances after every rejection (rule 8).
-- **Property tests** (`proptest`) run random command sequences over a few clients and IDs, weighted so locked accounts, settlements and overflows actually happen. After every command, `total = available + held`, and a rejected command leaves the bank equal to its copy from before. Others check that every balance prints with exactly four decimals, that a positive balance parses back to the same amount, and that subtracting an added amount restores a balance.
+- **Property tests** (`proptest`) run random command sequences over a few clients and IDs, weighted so locked accounts, settlements and overflows actually happen. After every command, `total = available + held`. Removing any rejected command from a sequence changes no other command's result and no final balance, so a rejected command changes nothing (rule 8). Others check that every balance prints with exactly four decimals, that a positive balance parses back to the same amount, and that subtracting an added amount restores a balance.
 - **Sample data runs through the real binary.** Each folder in `tests/fixtures/` holds an input, its expected accounts and its expected warnings, and `tests/cli.rs` runs the built binary on every folder, as the grader does. The first case is the spec's example.
 - **Built test-first (TDD).** Each test was written before its code and seen failing for the expected reason, first against a stub that did nothing, then against bugs planted one at a time, to confirm it catches them.
 
