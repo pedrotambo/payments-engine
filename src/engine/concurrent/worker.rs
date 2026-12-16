@@ -66,7 +66,7 @@ mod tests {
         }
     }
 
-    fn work_on(jobs: Vec<Job>, warnings: SyncSender<Warning>) -> Vec<TransactionProcessor> {
+    fn process_on(jobs: Vec<Job>, warnings: SyncSender<Warning>) -> Vec<TransactionProcessor> {
         let (batch_sender, batch_receiver) = sync_channel(jobs.len());
         for batch in jobs.chunks(2) {
             batch_sender.send(batch.to_vec()).unwrap();
@@ -75,9 +75,9 @@ mod tests {
         process_jobs(batch_receiver, warnings)
     }
 
-    fn work_through(jobs: Vec<Job>) -> (Vec<TransactionProcessor>, Vec<Warning>) {
+    fn process_through(jobs: Vec<Job>) -> (Vec<TransactionProcessor>, Vec<Warning>) {
         let (warning_sender, warning_receiver) = sync_channel(jobs.len());
-        let processors = work_on(jobs, warning_sender);
+        let processors = process_on(jobs, warning_sender);
         (processors, warning_receiver.iter().collect())
     }
 
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn no_jobs_make_no_processors() {
-        let (processors, warnings) = work_through(vec![]);
+        let (processors, warnings) = process_through(vec![]);
 
         assert!(processors.is_empty());
         assert!(warnings.is_empty());
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn clients_in_different_partitions_get_different_processors() {
-        let (processors, _) = work_through(vec![
+        let (processors, _) = process_through(vec![
             job(1, 1, deposit(1, 1, "1.0")),
             job(2, 2, deposit(2, 2, "2.0")),
             job(3, 1, deposit(1, 3, "0.5")),
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn clients_in_the_same_partition_share_one_processor() {
-        let (processors, _) = work_through(vec![
+        let (processors, _) = process_through(vec![
             job(1, 5, deposit(1, 1, "1.0")),
             job(2, 5, deposit(2, 2, "2.0")),
         ]);
@@ -143,7 +143,8 @@ mod tests {
             ..job(0, 1, withdrawal(1, 2, "5.0"))
         };
 
-        let (processors, warnings) = work_through(vec![job(1, 1, deposit(1, 1, "1.0")), rejected]);
+        let (processors, warnings) =
+            process_through(vec![job(1, 1, deposit(1, 1, "1.0")), rejected]);
 
         assert_eq!(
             accounts_per_processor(&processors),
@@ -160,7 +161,7 @@ mod tests {
         let (warning_sender, warning_receiver) = sync_channel(1);
         drop(warning_receiver);
 
-        let processors = work_on(
+        let processors = process_on(
             vec![
                 job(1, 1, deposit(1, 1, "1.0")),
                 job(2, 1, withdrawal(1, 2, "5.0")),
