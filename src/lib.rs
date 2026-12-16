@@ -1,6 +1,8 @@
 //! Toy payments engine: applies transactions to client accounts.
 
 mod domain;
+#[cfg_attr(not(test), expect(dead_code, reason = "run_concurrent calls it"))]
+mod engine;
 mod io;
 
 use std::io::{Read, Write};
