@@ -15,19 +15,18 @@ pub fn process_jobs(
 ) -> Vec<TransactionProcessor> {
     let mut processors: HashMap<PartitionId, TransactionProcessor> = HashMap::new();
     for job in batches.into_iter().flatten() {
-        let Err(rejection) = processors
+        let processed = processors
             .entry(job.partition_id)
             .or_default()
-            .process(job.command)
-        else {
-            continue;
-        };
-        let warning = Warning::Rejected {
-            origin: job.origin,
-            rejection,
-        };
-        if warnings.send(warning).is_err() {
-            break;
+            .process(job.command);
+        if let Err(rejection) = processed {
+            let warning = Warning::Rejected {
+                origin: job.origin,
+                rejection,
+            };
+            if warnings.send(warning).is_err() {
+                break;
+            }
         }
     }
     processors.into_values().collect()

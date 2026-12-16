@@ -17,8 +17,8 @@ use crate::io;
 /// How many warnings the warning channel holds before a sender waits.
 pub const WARNING_CHANNEL_CAPACITY: usize = 1024;
 
-/// Like run, but reads each input on its own thread and processes each partition on its worker; a failing input only warns.
-pub fn run_concurrent<R: Read + Send>(
+/// Like sequential::run, but reads each input on its own thread and processes each partition on its worker; a failing input only warns.
+pub fn run<R: Read + Send>(
     inputs: Vec<R>,
     partitioning: Partitioning,
     output: impl Write,
@@ -90,7 +90,7 @@ mod tests {
     use proptest::sample::select;
 
     use super::*;
-    use crate::engine::sequential::run;
+    use crate::engine::sequential;
 
     struct Outcome {
         result: Result<(), RunError>,
@@ -100,7 +100,7 @@ mod tests {
 
     fn run_on(input: impl Read) -> Outcome {
         let (mut output, mut warnings) = (Vec::new(), Vec::new());
-        let result = run(input, &mut output, &mut warnings);
+        let result = sequential::run(input, &mut output, &mut warnings);
         Outcome {
             result,
             output: String::from_utf8(output).unwrap(),
@@ -152,7 +152,7 @@ mod tests {
     fn run_concurrent_on(inputs: Vec<Input>, partitioning: Partitioning) -> Outcome {
         within_ten_seconds(move || {
             let (mut output, mut warnings) = (Vec::new(), Vec::new());
-            let result = run_concurrent(inputs, partitioning, &mut output, &mut warnings);
+            let result = run(inputs, partitioning, &mut output, &mut warnings);
             Outcome {
                 result,
                 output: String::from_utf8(output).unwrap(),
@@ -222,7 +222,7 @@ mod tests {
     fn run_concurrent_stops_when_the_output_cannot_be_written() {
         let result = within_ten_seconds(|| {
             let input = text("type,client,tx,amount\ndeposit,1,1,5.0\n");
-            run_concurrent(vec![input], partitioning(7, 2), FailsOnWrite, Vec::new())
+            run(vec![input], partitioning(7, 2), FailsOnWrite, Vec::new())
         });
 
         assert!(matches!(result, Err(RunError::Output(_))));
@@ -233,7 +233,7 @@ mod tests {
         let result = within_ten_seconds(|| {
             let skipped = text("type,client,tx,amount\nbogus,1,1,5.0\n");
             let warnings = std::io::BufWriter::new(FailsOnWrite);
-            run_concurrent(vec![skipped], partitioning(7, 2), Vec::new(), warnings)
+            run(vec![skipped], partitioning(7, 2), Vec::new(), warnings)
         });
 
         assert!(matches!(result, Err(RunError::Output(_))));
@@ -264,7 +264,7 @@ mod tests {
                 next_tx_id: 0,
                 pending: Cursor::new(HEADER.into()),
             });
-            run_concurrent(
+            run(
                 vec![rejected, endless],
                 partitioning(2, 2),
                 Vec::new(),
@@ -288,8 +288,8 @@ mod tests {
         let (panic, output) = within_ten_seconds(|| {
             let mut output = Vec::new();
             let inputs: Vec<Input> = vec![Box::new(PanicsOnRead)];
-            let run = || run_concurrent(inputs, partitioning(7, 2), &mut output, Vec::new());
-            let panic = catch_unwind(AssertUnwindSafe(run))
+            let attempt = || run(inputs, partitioning(7, 2), &mut output, Vec::new());
+            let panic = catch_unwind(AssertUnwindSafe(attempt))
                 .err()
                 .and_then(|payload| {
                     payload
@@ -308,8 +308,8 @@ mod tests {
         let panic = within_ten_seconds(|| {
             let rejected = text("type,client,tx,amount\nwithdrawal,1,1,5.0\n");
             let inputs: Vec<Input> = vec![rejected, Box::new(PanicsOnRead)];
-            let run = || run_concurrent(inputs, partitioning(7, 2), Vec::new(), FailsOnWrite);
-            catch_unwind(AssertUnwindSafe(run))
+            let attempt = || run(inputs, partitioning(7, 2), Vec::new(), FailsOnWrite);
+            catch_unwind(AssertUnwindSafe(attempt))
                 .err()
                 .and_then(|payload| {
                     payload
@@ -345,7 +345,7 @@ mod tests {
         let (result, output) = within_ten_seconds(move || {
             let mut output = Vec::new();
             let warnings = FailsOnWriteAfterChannelsFill;
-            let result = run_concurrent(vec![input], partitioning(1, 1), &mut output, warnings);
+            let result = run(vec![input], partitioning(1, 1), &mut output, warnings);
             (result, output)
         });
 
