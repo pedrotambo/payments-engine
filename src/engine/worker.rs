@@ -5,12 +5,12 @@ use std::sync::mpsc::{Receiver, SyncSender};
 
 use crate::domain::transaction_processor::TransactionProcessor;
 use crate::engine::partitioning::PartitionId;
-use crate::engine::router::Job;
+use crate::engine::router::Batch;
 use crate::engine::warning::Warning;
 
 /// Processes jobs into each partition's TransactionProcessor until the job channel closes or the warning receiver is gone.
-pub fn work(
-    batches: Receiver<Vec<Job>>,
+pub fn process_jobs(
+    batches: Receiver<Batch>,
     warnings: SyncSender<Warning>,
 ) -> Vec<TransactionProcessor> {
     let mut processors: HashMap<PartitionId, TransactionProcessor> = HashMap::new();
@@ -40,6 +40,7 @@ mod tests {
     use super::*;
     use crate::domain::command::{Command, Kind};
     use crate::domain::id::{ClientId, TxId};
+    use crate::engine::router::Job;
     use crate::engine::warning::Origin;
 
     fn deposit(client_id: u16, tx_id: u32, value: &str) -> Command {
@@ -72,7 +73,7 @@ mod tests {
             batch_sender.send(batch.to_vec()).unwrap();
         }
         drop(batch_sender);
-        work(batch_receiver, warnings)
+        process_jobs(batch_receiver, warnings)
     }
 
     fn work_through(jobs: Vec<Job>) -> (Vec<TransactionProcessor>, Vec<Warning>) {

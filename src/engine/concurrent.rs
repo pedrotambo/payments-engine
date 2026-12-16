@@ -10,7 +10,8 @@ use crate::domain::transaction_processor::TransactionProcessor;
 use crate::engine::partitioning::Partitioning;
 use crate::engine::router::Router;
 use crate::engine::run_error::RunError;
-use crate::engine::{CHANNEL_CAPACITY, reader, worker};
+use crate::engine::warning::WARNING_CHANNEL_CAPACITY;
+use crate::engine::{reader, worker};
 use crate::io;
 
 /// Like run, but reads each input on its own thread and processes each partition on its worker; a failing input only warns.
@@ -22,13 +23,13 @@ pub fn run_concurrent<R: Read + Send>(
 ) -> Result<(), RunError> {
     let run_failed = AtomicBool::new(false);
     thread::scope(|scope| {
-        let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
+        let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
         let (router, job_receivers) = Router::new(partitioning);
         let workers: Vec<_> = job_receivers
             .into_iter()
             .map(|jobs| {
                 let warnings = warning_sender.clone();
-                scope.spawn(move || worker::work(jobs, warnings))
+                scope.spawn(move || worker::process_jobs(jobs, warnings))
             })
             .collect();
         let readers: Vec<_> = inputs
@@ -37,8 +38,9 @@ pub fn run_concurrent<R: Read + Send>(
             .map(|(stream, input)| {
                 let (router, warnings) = (router.for_another_stream(), warning_sender.clone());
                 let run_failed = &run_failed;
-                scope
-                    .spawn(move || reader::read_stream(stream, input, router, warnings, run_failed))
+                scope.spawn(move || {
+                    reader::route_stream(stream, input, router, warnings, run_failed)
+                })
             })
             .collect();
         drop((router, warning_sender));
@@ -327,7 +329,7 @@ mod tests {
     #[test]
     fn run_concurrent_stops_without_deadlock_and_writes_no_accounts_when_a_warning_cannot_be_written()
      {
-        let rejected_rows: String = (0..3 * CHANNEL_CAPACITY as u32)
+        let rejected_rows: String = (0..3 * WARNING_CHANNEL_CAPACITY as u32)
             .map(|tx_id| format!("withdrawal,1,{tx_id},1.0\n"))
             .collect();
         let input = text(&format!("{HEADER}{rejected_rows}"));

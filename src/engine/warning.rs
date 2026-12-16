@@ -5,6 +5,9 @@ use std::fmt;
 use crate::domain::rejection::Rejection;
 use crate::io::input::{InputError, RowError};
 
+/// How many warnings the warning channel holds before a sender waits.
+pub const WARNING_CHANNEL_CAPACITY: usize = 1024;
+
 /// Where a command came from: its input stream and line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Origin {

@@ -9,7 +9,7 @@ use crate::engine::warning::{Origin, Warning};
 use crate::io::input::{self, InputError, Row};
 
 /// Routes one input's commands and warns about its bad rows; stops at an input error or once the run has failed.
-pub fn read_stream(
+pub fn route_stream(
     stream: usize,
     input: impl Read,
     mut router: Router,
@@ -55,9 +55,9 @@ mod tests {
     use super::*;
     use crate::domain::command::{Command, Kind};
     use crate::domain::id::{ClientId, TxId};
-    use crate::engine::CHANNEL_CAPACITY;
     use crate::engine::partitioning::{PartitionId, Partitioning};
     use crate::engine::router::{BATCH_SIZE, Job};
+    use crate::engine::warning::WARNING_CHANNEL_CAPACITY;
 
     fn partitioning(partition_count: u16, worker_count: usize) -> Partitioning {
         Partitioning {
@@ -96,8 +96,8 @@ mod tests {
 
     fn read_into_one_worker(stream: usize, input: impl Read) -> (Vec<Job>, Vec<String>) {
         let (router, job_receivers) = Router::new(partitioning(1, 1));
-        let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
-        read_stream(
+        let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
+        route_stream(
             stream,
             input,
             router,
@@ -171,13 +171,13 @@ mod tests {
     fn a_stream_stops_once_a_full_batch_finds_its_worker_stopped() {
         let (router, job_receivers) = Router::new(partitioning(1, 1));
         drop(job_receivers);
-        let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
+        let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
         let one_batch: String = (0..BATCH_SIZE)
             .map(|tx_id| format!("deposit,1,{tx_id},1.0\n"))
             .collect();
         let input = format!("type,client,tx,amount\n{one_batch}bogus,1,2,1.0\n");
 
-        read_stream(
+        route_stream(
             0,
             input.as_bytes(),
             router,
@@ -194,11 +194,11 @@ mod tests {
     #[test]
     fn a_stream_stops_once_no_one_receives_its_warnings() {
         let (router, job_receivers) = Router::new(partitioning(1, 1));
-        let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
+        let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
         drop(warning_receiver);
         let input = "type,client,tx,amount\nbogus,1,1,1.0\ndeposit,1,2,1.0\n";
 
-        read_stream(
+        route_stream(
             0,
             input.as_bytes(),
             router,

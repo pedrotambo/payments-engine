@@ -4,12 +4,14 @@ use std::mem;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use crate::domain::command::Command;
-use crate::engine::CHANNEL_CAPACITY;
 use crate::engine::partitioning::{PartitionId, Partitioning};
 use crate::engine::warning::Origin;
 
 /// How many jobs a router gathers for one worker before sending them, so a send wakes the worker once per batch.
 pub const BATCH_SIZE: usize = 256;
+
+/// How many batches a worker's job channel holds before a router waits (4 × BATCH_SIZE = 1024 jobs).
+pub const JOB_CHANNEL_CAPACITY: usize = 4;
 
 /// One command for a worker, with the partition whose TransactionProcessor processes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +21,9 @@ pub struct Job {
     pub command: Command,
 }
 
+/// The jobs a router sends to one worker in one channel message.
+pub type Batch = Vec<Job>;
+
 /// A worker's job channel is closed: the run failed or the worker panicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkerStopped;
@@ -27,15 +32,15 @@ pub struct WorkerStopped;
 #[derive(Debug)]
 pub struct Router {
     partitioning: Partitioning,
-    senders: Vec<SyncSender<Vec<Job>>>,
-    batches: Vec<Vec<Job>>,
+    senders: Vec<SyncSender<Batch>>,
+    batches: Vec<Batch>,
 }
 
 impl Router {
     /// Makes one bounded job channel per worker and returns the receivers in worker order.
-    pub fn new(partitioning: Partitioning) -> (Self, Vec<Receiver<Vec<Job>>>) {
+    pub fn new(partitioning: Partitioning) -> (Self, Vec<Receiver<Batch>>) {
         let (senders, receivers) = (0..partitioning.worker_count.get())
-            .map(|_| sync_channel(CHANNEL_CAPACITY / BATCH_SIZE))
+            .map(|_| sync_channel(JOB_CHANNEL_CAPACITY))
             .unzip();
         (Self::with_senders(partitioning, senders), receivers)
     }
@@ -45,7 +50,7 @@ impl Router {
         Self::with_senders(self.partitioning, self.senders.clone())
     }
 
-    fn with_senders(partitioning: Partitioning, senders: Vec<SyncSender<Vec<Job>>>) -> Self {
+    fn with_senders(partitioning: Partitioning, senders: Vec<SyncSender<Batch>>) -> Self {
         Self {
             partitioning,
             batches: vec![Vec::new(); senders.len()],
@@ -113,7 +118,7 @@ mod tests {
         }
     }
 
-    fn batch_lines(receiver: &Receiver<Vec<Job>>) -> Vec<Vec<u64>> {
+    fn batch_lines(receiver: &Receiver<Batch>) -> Vec<Vec<u64>> {
         receiver
             .try_iter()
             .map(|batch| batch.iter().map(|job| job.origin.line).collect())
