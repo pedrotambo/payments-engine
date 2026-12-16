@@ -111,40 +111,35 @@ The limit is the stored transactions: every deposit is kept, because any earlier
 
 ## Scaling
 
-The binary reads one file on one thread with `sequential::run`. The library also offers `concurrent::run`, which reads many streams at once, the way a server taking many TCP streams would. It is tested against the sequential run, but the binary keeps the sequential one (see Measured).
+The binary reads one file with `sequential::run`, which keeps warnings in line order and an invalid header fatal (rule 11). `concurrent::run` reads many streams at once, as a server taking many TCP streams would. A property test splits the same rows across streams by client and checks that both runs write the same accounts.
 
 ### Many streams: `concurrent::run`
 
-- **Clients map to fixed partitions, and partitions to workers.** A client's partition is `client_id % P`, and each partition is one `TransactionProcessor`. Worker `w` of `W` owns the partitions where `partition % W == w` and is the only thread that touches them, so workers share no mutable state and take no locks. `W` can change without remapping any client, and a partition is the unit a server would move or persist.
+```
+stream 0 → reader + router ─┬→ channel → worker 0 → partitions 0, W, 2W, …
+stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+1, …
+   …                        └→ …
+```
+
+- **Clients map to fixed partitions, and partitions to workers.** A client's partition is `client_id % P`, and a partition's worker is `partition % W`. Each partition is one `TransactionProcessor`, touched only by its worker, so workers share no mutable state and take no locks. Global ID uniqueness is trusted (rule 7), so no worker needs another's IDs. `W` can change without remapping any client.
   *Rejected:* one worker per partition (changing `W` would remap clients); one partition per client (65,536 processors, each with its own map).
-- **Each stream has its own reader thread and router.** The router sends each command to its partition's worker, over one bounded channel per worker, in batches of 256. A worker processes its channel in order, so a client's rows from one stream keep their order; across streams, rule 12 applies. Sending one command at a time made one stream 5× slower than `sequential::run`, because every send woke a parked worker.
-- **No worker needs another worker's IDs,** because global uniqueness is trusted (rule 7).
-- **A failure stops as little as it can, and stdout gets all or nothing.** A stream that cannot be read, or has an invalid header, stops alone with `stream S: stopped: …`, and the run succeeds. A warning that cannot be written stops every stream, and the run returns the error. A panic in any thread reaches the caller. Accounts are written only after every thread has finished.
+- **Each stream has its own reader thread and router.** The router sends each command to its worker's bounded channel, in batches of 256 (one command per send made a stream 5× slower: every send woke a parked worker). A worker processes its channel in order, so a client's rows from one stream keep their order; across streams, rule 12 applies.
+- **A failure stops as little as it can, and stdout gets all or nothing:**
+  - a stream that cannot be read, or has an invalid header, stops alone with `stream S: stopped: …`, and the run succeeds;
+  - a warning that cannot be written stops every stream, and the run returns the error;
+  - a panic in any thread reaches the caller;
+  - accounts are written only after every thread has finished.
+
   *Limit:* readers check for a failed run between rows, so a reader blocked in `read()` on an idle socket keeps the run open.
 - **Warnings name their stream** (`stream 0, line 4: rejected: …`) and are not in line order: a reader reports a skipped row at once, and a worker reports a rejection when it processes that row's batch.
 
-### Measured
-
-6 million rows (163 MB): 85% deposits, 10% withdrawals, 5% disputes and resolves, over 65,535 clients. Release build on an Apple M4 Pro with 12 cores, 256 partitions and 12 workers, 5 runs each. Every run printed the same accounts.
-
-| Run | Time | Peak memory |
-|---|---|---|
-| `sequential::run` | 2.6–2.9 s | about 300 MB |
-| `concurrent::run`, one stream | 1.35–1.36 s | about 300 MB |
-| `concurrent::run`, the same rows in four streams split by client | 0.36–0.39 s | about 300 MB |
-
-- **With one stream, the reader is the limit.** Two workers are as fast as twelve.
-- **The binary keeps `sequential::run`.** On small files, threads only add start-up time (2.0 ms against 1.5 ms on the spec's example). With `concurrent::run`, warnings would lose their line order, and an invalid header would stop its stream instead of failing the run (rule 11).
-- **A map per client costs `sequential::run` time.** It made it about 25% slower (1.9 s to 2.6 s) and cut its memory by a quarter. It stays, because the client is the unit every rule applies to.
-
 ### A long-running server (not built)
 
-`concurrent::run` returns once every stream has ended. A server would reuse its routers and workers:
-- **Workers start once, and each connection gets a router.** Shutdown closes the channels and collects each worker's processors.
-- **Readers become async tasks** for thousands of connections, and workers stay threads. The CSV reader is synchronous, so this needs an async line reader or a bridge to threads.
-- **A live stream sends its partial batches before a read that could block,** so a quiet client's rows never wait for more traffic.
-- **Partitions can move between workers:** stop routing to one, let its worker drain it, send its `TransactionProcessor` to the new worker, and resume. Each is saved as a snapshot plus a log of accepted commands.
-- **Balances can be read while running,** with a job sent to every worker and answered in channel order.
+`concurrent::run` returns once every stream has ended. A server would keep its workers running:
+- **Workers start once, and each new connection gets a router** over their channels.
+- **Readers become async tasks,** because a thread per connection doesn't reach thousands. The CSV reader is synchronous, so this needs an async line reader or a bridge to threads.
+- **A live stream sends its partial batches before a read that could block,** so a quiet client's rows don't wait for more traffic.
+- **A partition is the unit to move and to save.** To move one, stop routing to it, let its worker drain it, and hand its `TransactionProcessor` to the new worker. To save one, write a snapshot plus a log of accepted commands.
 
 ## Safety and Errors
 
