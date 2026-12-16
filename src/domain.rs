@@ -3,6 +3,7 @@
 pub mod account;
 pub mod amount;
 pub mod balance;
+pub mod client_book;
 pub mod command;
 pub mod deposit;
 pub mod id;

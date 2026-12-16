@@ -1,31 +1,18 @@
-//! Processes commands against the accounts and transactions it owns, under the rules that span them (README rules 1 and 7).
+//! Hands each command to its client's ClientBook, opening the book on the client's first accepted command.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
-use crate::domain::account::{Account, AccountSnapshot, Transition};
-use crate::domain::command::{Command, Kind};
-use crate::domain::deposit::Deposit;
-use crate::domain::id::{ClientId, TxId};
+use crate::domain::account::AccountSnapshot;
+use crate::domain::client_book::ClientBook;
+use crate::domain::command::Command;
+use crate::domain::id::ClientId;
 use crate::domain::rejection::Rejection;
 
-/// A withdrawal keeps nothing: it cannot be disputed (README rule 1), so only its ID matters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Transaction {
-    Deposit(Deposit),
-    Withdrawal,
-}
-
-/// A processor's data, kept apart from its rules so it can be persisted or moved as one unit.
-#[derive(Debug, Default)]
-struct Store {
-    accounts: HashMap<ClientId, Account>,
-    transactions: HashMap<(ClientId, TxId), Transaction>,
-}
-
-/// Takes a `Command`, the spec's "transaction"; `Transaction` is only the record it keeps of an accepted one.
+/// Named for the spec's "transaction", which the code calls a `Command`.
 #[derive(Debug, Default)]
 pub struct TransactionProcessor {
-    store: Store,
+    books: HashMap<ClientId, ClientBook>,
 }
 
 impl TransactionProcessor {
@@ -35,69 +22,17 @@ impl TransactionProcessor {
             tx_id,
             kind,
         } = command;
-        let (account, transaction) = match kind {
-            Kind::Deposit(amount) => {
-                self.ensure_unused(client_id, tx_id)?;
-                let Transition { account, deposit } = self.account(client_id).deposit(amount)?;
-                (account, Transaction::Deposit(deposit))
+        match self.books.entry(client_id) {
+            Entry::Occupied(entry) => entry.into_mut().process(tx_id, kind),
+            Entry::Vacant(entry) => {
+                entry.insert(ClientBook::open(client_id, tx_id, kind)?);
+                Ok(())
             }
-            Kind::Withdrawal(amount) => {
-                self.ensure_unused(client_id, tx_id)?;
-                let account = self.account(client_id).withdraw(amount)?;
-                (account, Transaction::Withdrawal)
-            }
-            Kind::Dispute => {
-                let deposit = self.deposit_of(client_id, tx_id)?;
-                let Transition { account, deposit } = self.account(client_id).dispute(deposit)?;
-                (account, Transaction::Deposit(deposit))
-            }
-            Kind::Resolve => {
-                let deposit = self.deposit_of(client_id, tx_id)?;
-                let Transition { account, deposit } = self.account(client_id).resolve(deposit)?;
-                (account, Transaction::Deposit(deposit))
-            }
-            Kind::Chargeback => {
-                let deposit = self.deposit_of(client_id, tx_id)?;
-                let Transition { account, deposit } =
-                    self.account(client_id).chargeback(deposit)?;
-                (account, Transaction::Deposit(deposit))
-            }
-        };
-        // The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
-        self.store.accounts.insert(client_id, account);
-        self.store
-            .transactions
-            .insert((client_id, tx_id), transaction);
-        Ok(())
+        }
     }
 
     pub fn accounts(&self) -> impl Iterator<Item = AccountSnapshot> {
-        self.store.accounts.values().map(Account::snapshot)
-    }
-
-    /// IDs are checked per client; uniqueness across clients is the input's guarantee (README rule 7).
-    fn ensure_unused(&self, client_id: ClientId, tx_id: TxId) -> Result<(), Rejection> {
-        if self.store.transactions.contains_key(&(client_id, tx_id)) {
-            return Err(Rejection::DuplicateTx);
-        }
-        Ok(())
-    }
-
-    /// The deposit a dispute, resolve or chargeback refers to; only deposits can be disputed (README rule 1).
-    fn deposit_of(&self, client_id: ClientId, tx_id: TxId) -> Result<Deposit, Rejection> {
-        match self.store.transactions.get(&(client_id, tx_id)) {
-            None => Err(Rejection::UnknownTx),
-            Some(Transaction::Withdrawal) => Err(Rejection::NotADeposit),
-            Some(Transaction::Deposit(deposit)) => Ok(*deposit),
-        }
-    }
-
-    fn account(&self, client_id: ClientId) -> Account {
-        self.store
-            .accounts
-            .get(&client_id)
-            .copied()
-            .unwrap_or_else(|| Account::new(client_id))
+        self.books.values().map(ClientBook::snapshot)
     }
 }
 
@@ -106,6 +41,8 @@ mod tests {
     use super::*;
     use crate::domain::amount::Amount;
     use crate::domain::balance::Balance;
+    use crate::domain::command::Kind;
+    use crate::domain::id::TxId;
     use proptest::collection::vec;
     use proptest::prelude::*;
 
