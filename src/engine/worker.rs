@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, SyncSender};
 
-use crate::domain::transaction_processor::TransactionProcessor;
 use crate::engine::partitioning::PartitionId;
 use crate::engine::router::Batch;
+use crate::engine::transaction_processor::TransactionProcessor;
 use crate::engine::warning::Warning;
 
 /// Processes jobs into each partition's TransactionProcessor until the job channel closes or the warning receiver is gone.

@@ -8,4 +8,3 @@ pub mod command;
 pub mod deposit;
 pub mod id;
 pub mod rejection;
-pub mod transaction_processor;

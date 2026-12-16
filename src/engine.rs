@@ -6,5 +6,6 @@ pub mod reader;
 pub mod router;
 pub mod run_error;
 pub mod sequential;
+pub mod transaction_processor;
 pub mod warning;
 pub mod worker;

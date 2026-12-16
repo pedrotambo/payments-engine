@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::thread;
 
-use crate::domain::transaction_processor::TransactionProcessor;
 use crate::engine::partitioning::Partitioning;
 use crate::engine::router::Router;
 use crate::engine::run_error::RunError;
+use crate::engine::transaction_processor::TransactionProcessor;
 use crate::engine::warning::WARNING_CHANNEL_CAPACITY;
 use crate::engine::{reader, worker};
 use crate::io;
