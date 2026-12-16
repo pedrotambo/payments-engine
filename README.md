@@ -8,7 +8,7 @@ Reads a CSV of transactions, applies them to client accounts, and prints the fin
 cargo run -- transactions.csv > accounts.csv
 ```
 
-The input file is the only argument. Account states go to stdout; warnings and errors go to stderr.
+The input file is the only argument. Account states go to stdout; warnings and errors go to stderr. Building needs Rust 1.85 or newer (edition 2024); the tests need 1.88, for `proptest`.
 
 ## Assumptions
 
