@@ -105,7 +105,7 @@ mod tests {
         warnings: String,
     }
 
-    fn run_on(input: impl Read) -> Outcome {
+    fn sequential_run_on(input: impl Read) -> Outcome {
         let (mut output, mut warnings) = (Vec::new(), Vec::new());
         let result = sequential::run(input, &mut output, &mut warnings);
         Outcome {
@@ -156,7 +156,7 @@ mod tests {
         receiver.recv_timeout(Duration::from_secs(10)).unwrap()
     }
 
-    fn run_concurrent_on(inputs: Vec<Input>, partitioning: Partitioning) -> Outcome {
+    fn run_on(inputs: Vec<Input>, partitioning: Partitioning) -> Outcome {
         within_ten_seconds(move || {
             let (mut output, mut warnings) = (Vec::new(), Vec::new());
             let result = run(inputs, partitioning, &mut output, &mut warnings);
@@ -175,8 +175,8 @@ mod tests {
     }
 
     #[test]
-    fn run_concurrent_warns_with_the_stream_and_line() {
-        let outcome = run_concurrent_on(
+    fn warns_with_the_stream_and_line() {
+        let outcome = run_on(
             vec![
                 text("type,client,tx,amount\nbogus,1,1,1.0\n"),
                 text("type,client,tx,amount\ndeposit,2,2,1.0\nwithdrawal,2,3,5.0\n"),
@@ -198,7 +198,7 @@ mod tests {
     fn a_failing_stream_stops_only_itself() {
         let failing_mid_file =
             Cursor::new("type,client,tx,amount\ndeposit,3,3,3.0\n").chain(FailsOnRead);
-        let outcome = run_concurrent_on(
+        let outcome = run_on(
             vec![
                 text("type,client,tx,amount\ndeposit,1,1,1.0\n"),
                 text("kind,client,tx,amount\ndeposit,2,2,2.0\n"),
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn run_concurrent_stops_when_the_output_cannot_be_written() {
+    fn stops_when_the_output_cannot_be_written() {
         let result = within_ten_seconds(|| {
             let input = text("type,client,tx,amount\ndeposit,1,1,5.0\n");
             run(vec![input], partitioning(7, 2), FailsOnWrite, Vec::new())
@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn run_concurrent_stops_when_buffered_warnings_cannot_be_flushed() {
+    fn stops_when_buffered_warnings_cannot_be_flushed() {
         let result = within_ten_seconds(|| {
             let skipped = text("type,client,tx,amount\nbogus,1,1,5.0\n");
             let warnings = std::io::BufWriter::new(FailsOnWrite);
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn run_concurrent_stops_every_stream_when_a_warning_cannot_be_written() {
+    fn stops_every_stream_when_a_warning_cannot_be_written() {
         let result = within_ten_seconds(|| {
             let rejected = text("type,client,tx,amount\nwithdrawal,1,1,5.0\n");
             let endless: Input = Box::new(EndlessDeposits {
@@ -342,8 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn run_concurrent_stops_without_deadlock_and_writes_no_accounts_when_a_warning_cannot_be_written()
-     {
+    fn stops_without_deadlock_and_writes_no_accounts_when_a_warning_cannot_be_written() {
         let rejected_rows: String = (0..3 * WARNING_CHANNEL_CAPACITY as u32)
             .map(|tx_id| format!("withdrawal,1,{tx_id},1.0\n"))
             .collect();
@@ -381,7 +380,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn run_concurrent_writes_the_same_accounts_as_run(
+        fn writes_the_same_accounts_as_the_sequential_run(
             rows in vec(row(), 0..60),
             stream_of_client in vec(0..4_usize, 6),
             partition_count in select(vec![1_u16, 7, 256]),
@@ -394,8 +393,8 @@ mod tests {
                 streams[stream_of_client[usize::from(*client_id)]].push_str(row);
             }
 
-            let sequential = run_on(one_file.as_bytes());
-            let concurrent = run_concurrent_on(
+            let sequential = sequential_run_on(one_file.as_bytes());
+            let concurrent = run_on(
                 streams.iter().map(|stream| text(stream)).collect(),
                 partitioning(partition_count, worker_count),
             );
