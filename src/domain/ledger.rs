@@ -16,7 +16,6 @@ enum Transaction {
 }
 
 #[derive(Debug, Default)]
-#[cfg_attr(test, derive(Clone, PartialEq))]
 pub struct Ledger {
     accounts: HashMap<ClientId, Account>,
     transactions: HashMap<TxId, Transaction>,
@@ -548,6 +547,22 @@ mod tests {
         balance.to_string().replace('.', "").parse().unwrap()
     }
 
+    fn run(commands: &[Command]) -> (Vec<Result<(), Rejection>>, Vec<AccountState>) {
+        let mut ledger = Ledger::default();
+        let results = commands
+            .iter()
+            .map(|command| ledger.apply(*command))
+            .collect();
+        let mut accounts: Vec<_> = ledger.accounts().collect();
+        accounts.sort_by_key(|account| account.client_id);
+        (results, accounts)
+    }
+
+    fn without<T: Copy>(items: &[T], index: usize) -> Vec<T> {
+        let (before, after) = items.split_at(index);
+        before.iter().chain(after.iter().skip(1)).copied().collect()
+    }
+
     proptest! {
         #[test]
         fn every_account_keeps_total_equal_to_available_plus_held(commands in vec(command(), 1..=50)) {
@@ -562,13 +577,14 @@ mod tests {
         }
 
         #[test]
-        fn a_rejected_command_leaves_the_ledger_unchanged(commands in vec(command(), 1..=50)) {
-            let mut ledger = Ledger::default();
-            for command in commands {
-                let before = ledger.clone();
-                if ledger.apply(command).is_err() {
-                    prop_assert_eq!(&ledger, &before);
+        fn removing_a_rejected_command_changes_no_other_outcome(commands in vec(command(), 1..=50)) {
+            let (results, accounts) = run(&commands);
+            for (index, result) in results.iter().enumerate() {
+                if result.is_ok() {
+                    continue;
                 }
+                let expected = (without(&results, index), accounts.clone());
+                prop_assert_eq!(run(&without(&commands, index)), expected);
             }
         }
     }
