@@ -1,8 +1,11 @@
-//! Splits clients into fixed partitions, each owned by one worker, so workers share no state.
+//! Runs commands through TransactionProcessors on one thread, or over partitions owned by workers that share no state.
 
+pub mod concurrent;
 pub mod partitioning;
 pub mod reader;
 pub mod router;
+pub mod run_error;
+pub mod sequential;
 pub mod warning;
 pub mod worker;
 
