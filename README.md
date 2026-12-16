@@ -56,6 +56,8 @@ The input file is the only argument. Account states go to stdout; warnings and e
 ### Output
 
 13. **Amounts are printed with four decimal places.**
+14. **Account rows come in no particular order.** The spec allows any order, so the writer prints accounts in the order it is given them.
+    *Rejected:* sorting by client. Runs would be reproducible, but the spec doesn't ask for it.
 
 ## Design
 
