@@ -187,3 +187,11 @@ Every problem is one of three kinds, each with its own error type:
 - Warnings name the line, such as `line 4: rejected: insufficient available funds`, and go to stderr, so stdout carries only the account CSV.
 - Write failures are reported, never dropped: output and warnings are flushed before success is returned.
 - Nothing knowingly dangerous is done. The only errors ignored on purpose come after a fatal error: failing to print the error message or the last warnings. There is nowhere left to report them, and the exit code already says the run failed.
+
+## With more time
+
+- **The long-running server** described under Scaling, with async readers for thousands of connections.
+- **A disk-backed transaction map,** for inputs whose transactions don't fit in memory (see Efficiency).
+- **Quoted CSV fields.** The format never quotes, so quotes have no meaning today (rule 10), and a fully quoted file fails at its header.
+- **A faster hasher** for the maps, such as FxHash or aHash. They give up the standard hasher's resistance to hash flooding, which a server reading input from outside would need.
+- **One channel per partition,** with each worker choosing among its partitions' channels, so a busy partition no longer delays its worker's others. It would be fairer but not faster, since a worker still processes one command at a time, and it needs a dependency such as `crossbeam-channel` for `select`.
