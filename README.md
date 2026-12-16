@@ -33,7 +33,7 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 ```
 
 - **Clients map to fixed partitions, and partitions to workers.** A client's partition is `client_id % P`, and a partition's worker is `partition % W`. Each partition is one `TransactionProcessor`, touched only by its worker, so workers share no mutable state and take no locks. Global ID uniqueness is trusted (rule 7), so no worker needs another's IDs. `W` can change without remapping any client.
-  *Rejected:* one worker per partition (changing `W` would remap clients); one partition per client (65,536 processors, each with its own map).
+  *Not chosen:* one worker per partition (changing `W` would remap clients); one partition per client (65,536 processors, each with its own map).
 - **Each stream has its own reader thread and router.** The router sends each command to its worker's bounded channel, in batches of 256 (one command per send made a stream 5× slower: every send woke a parked worker). A worker processes its channel in order, so a client's rows from one stream keep their order; across streams, rule 12 applies.
 - **A failure stops as little as it can, and stdout gets all or nothing:**
   - a stream that cannot be read, or has an invalid header, stops alone with `stream S: stopped: …`, and the run succeeds;
@@ -47,7 +47,7 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 ### Domain model
 
 - **Money is a fixed-point `i64` counting units of 0.0001,** exact and checked for overflow, up to about 9.2 × 10¹⁴. `Amount` (on a row, always positive) and `Balance` (on an account, signed because of rule 2) are separate types.
-  *Rejected:* `rust_decimal`. It takes twice the memory and accepts any precision, so over-precise amounts would still need rejecting by hand.
+  *Not chosen:* `rust_decimal`. It takes twice the memory and accepts any precision, so over-precise amounts would still need rejecting by hand.
 - **A `ClientBook` holds one client's account and transactions, and is the only way to change them.** No rule reaches past one client (rule 7), so the client is the unit of consistency. The book writes the account and the transaction together, after every check.
 - **Each client's transactions are one map by tx ID.** A deposit keeps its amount and `DepositState`; a withdrawal keeps nothing and is stored only so its ID counts as used. The same map serves the ID check (rule 7) and the dispute lookup (rules 1 and 4).
 
@@ -61,28 +61,28 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 
 ### Transactions
 
-1. **Only deposits can be disputed.** A dispute holds funds the client received; one on a withdrawal is ignored.
-   *Rejected:* disputing withdrawals. Holding funds the client no longer has has no clear meaning.
+1. **Only deposits can be disputed.** A dispute holds funds the client received; one on a withdrawal is rejected.
+   *Not chosen:* disputing withdrawals. Holding funds that have already left the account has no clear meaning.
 2. **Disputes and chargebacks may make balances negative.** Deposit 10, withdraw 10, dispute the deposit: available becomes -10, which the client owes.
-   *Rejected:* refusing a dispute when available funds are too low. It would let the deposit-withdraw-reverse fraud through.
+   *Not chosen:* refusing a dispute when available funds are too low. It would let the deposit-withdraw-reverse fraud through.
 3. **Withdrawals are checked against available funds, not total.** Held funds cannot be withdrawn.
-4. **A dispute, resolve or chargeback refers to a transaction of its own client.** Transactions are looked up by client and ID, so a row naming another client's transaction finds nothing and is ignored.
-5. **Each deposit goes through `Undisputed -> Disputed -> Resolved | ChargedBack`.** Resolved and ChargedBack are final, so a deposit cannot be disputed twice. A resolve or chargeback on a deposit that is not under dispute is ignored.
-   *Rejected:* returning to `Undisputed` after a resolve. That allows endless dispute cycles.
+4. **A dispute, resolve or chargeback refers to a transaction of its own client.** Transactions are looked up by client and ID, so a row naming another client's transaction finds nothing and is rejected.
+5. **Each deposit goes through `Undisputed -> Disputed -> Resolved | ChargedBack`.** Resolved and ChargedBack are final, so a deposit cannot be disputed twice. A resolve or chargeback on a deposit that is not under dispute is rejected.
+   *Not chosen:* returning to `Undisputed` after a resolve. That allows endless dispute cycles.
 6. **A locked account rejects deposits and withdrawals,** but still processes disputes, resolves and chargebacks on its earlier deposits. A freeze stops the client from moving money, not the bank from handling disputes.
-   *Rejected:* ignoring every row after the chargeback.
+   *Not chosen:* ignoring every row after the chargeback.
 
 ### Transaction IDs
 
 7. **IDs are checked within each client; uniqueness across clients is trusted.** The spec guarantees globally unique IDs, so whatever produces the input must ensure it. Within a client, a deposit or withdrawal reusing the ID of an accepted transaction is rejected, which catches a replayed row. If the guarantee breaks anyway, each client's disputes still reach only its own transactions (rule 4).
-   *Rejected:* checking across all clients. It re-checks a guarantee, and once clients are split across workers it needs a set shared by all of them, with each ID claimed before its command and released if the command is rejected.
+   *Not chosen:* checking across all clients. It re-checks a guarantee, and once clients are split across workers it needs a set shared by all of them, with each ID claimed before its command and released if the command is rejected.
 
 ### Rejected rows
 
 8. **A rejected row changes nothing and leaves no trace** beyond a warning on stderr. This covers insufficient funds, a locked account, a repeated ID, an unknown transaction, an invalid dispute step, arithmetic overflow and malformed rows. A rejected row's ID stays free.
-   *Rejected:* reserving the IDs of failed withdrawals. Valid input gives the same output either way, and it adds a "seen but never applied" state.
+   *Not chosen:* reserving the IDs of failed withdrawals. Valid input gives the same output either way, and it adds a "seen but never applied" state.
 9. **Accounts are created only by accepted rows.** A client whose rows were all rejected is not in the output.
-   *Rejected:* creating an account for any row that names a client, the literal reading of "if a client doesn't exist create a new record". It contradicts rule 8.
+   *Not chosen:* creating an account for any row that names a client, the literal reading of "if a client doesn't exist create a new record". It contradicts rule 8.
 10. **Malformed rows are skipped, and processing continues.** Malformed means:
     - an unknown type, including one in a different case such as `Deposit`;
     - a deposit or withdrawal with a missing amount, or an amount of zero or less;
@@ -99,13 +99,13 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 ### Ordering
 
 12. **Each client's rows are processed in the order they arrive.** With many streams, arrival order is the truth; real-time order across streams has to be guaranteed upstream, for example by sending each client's rows through one stream.
-    *Rejected:* treating each stream as its own bank. A client's deposits and disputes may come from different sources.
+    *Not chosen:* treating each stream as its own bank. A client's deposits and disputes may come from different sources.
 
 ### Output
 
 13. **Amounts are printed with four decimal places.**
 14. **Accounts come in no particular order,** as the spec allows: the writer prints them in the order it is given them.
-    *Rejected:* sorting by client. Runs would be reproducible, but the spec doesn't ask for it.
+    *Not chosen:* sorting by client. Runs would be reproducible, but the spec doesn't ask for it.
 
 ## Correctness
 
@@ -136,7 +136,7 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 
 The limit is the stored transactions: every deposit is kept, because any earlier deposit can be disputed. For the worst case, the transaction map would move to disk, in an embedded key-value store. That change stays inside the storage layer and leaves the rules untouched.
 
-*Rejected:* a dispute window, which forgets old deposits (it changes a rule the input does not state); two passes that store only disputed deposits (a stream cannot be read twice).
+*Not chosen:* a dispute window, which forgets old deposits (it changes a rule the input does not state); two passes that store only disputed deposits (a stream cannot be read twice).
 
 ## Scaling
 
