@@ -46,7 +46,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 
     Quotes have no special meaning, because the format never quotes fields, so a stray quote spoils only its own row.
 
-11. **Fatal errors stop the program with a non-zero exit code and nothing on stdout.** They are a missing argument, an unreadable file, and a missing or invalid header.
+11. **Fatal errors stop the program with a non-zero exit code and nothing on stdout.** They are a missing argument, an unreadable file, and a missing or invalid header. Output or a warning that cannot be written is fatal too; stdout may then hold part of the output.
 
 ### Ordering and concurrency
 
