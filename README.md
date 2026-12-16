@@ -87,7 +87,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 - **A deposit's state is private.** Only its own `dispute`, `resolve` and `chargeback` move it, and they refuse any step outside rule 5.
 - **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute, resolve or chargeback returns the new account with the deposit's new state, so the book stores both or neither.
 - **A client exists only after an accepted command.** `ClientBook::open` is its only constructor and takes the client's first command, so rule 9 holds by construction.
-- **Code outside the domain reads an `AccountSnapshot`,** a copy it cannot use to change balances. Only `run`, `run_concurrent`, `Partitioning` and their error type are public.
+- **Code outside the domain reads an `AccountSnapshot`,** a copy it cannot use to change balances. The crate exports only `run` (the sequential run), the `concurrent` module (its `run` and `Partitioning`) and `RunError`.
 
 ### Tests
 
