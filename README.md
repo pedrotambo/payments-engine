@@ -77,6 +77,32 @@ The input file is the only argument. Account states go to stdout; warnings and e
   - The same map serves the uniqueness check (rule 7) and the dispute lookup (rule 1).
 - **The business rules stay free of I/O.** Only the CSV layer and `main` read or write, so the rules can be tested without files.
 
+### Dependencies
+
+- **`csv`** reads the input. It trims whitespace, accepts rows with three or four fields, and gives each row's line number for warnings. Output doesn't use it, because no value ever needs quoting.
+- **`thiserror`** derives `Display` and `Error` for the error types at compile time, and does nothing at run time.
+- **`proptest`** is used only by tests, for the property tests below.
+
+## Correctness
+
+### Invalid states cannot be represented
+
+Most bugs are ruled out by the types before any test runs:
+- **An `Amount` is always above zero with at most four decimals.** Only its parser can create one, so a zero, negative or over-precise amount cannot reach the rules.
+- **An amount and a balance are different types.** `Amount` is positive and `Balance` is signed, and a balance only changes by adding or subtracting an amount through checked arithmetic, so it cannot overflow silently.
+- **`ClientId` and `TxId` are distinct types,** so a client cannot be passed where a transaction ID is expected.
+- **A command's shape matches its kind.** Only deposits and withdrawals carry an amount, so a dispute with an amount, or a deposit without one, cannot exist past the parser.
+- **A deposit's state is private.** It moves only through its own `dispute` and `settle`, which refuse any step outside `Undisputed -> Disputed -> Resolved | ChargedBack`, so no code can set a final state back or skip a step.
+- **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute or settlement returns the new account and the deposit's new state together, so the ledger stores both or neither.
+- **Code outside the domain gets a copy,** an `AccountState`, so it can read balances but not change them. Only `run` and its error type are public.
+
+### Tests
+
+- **Each rule has unit tests in the module that owns it.** Ledger tests check the balances after every rejection (rule 8).
+- **Property tests** (`proptest`) run random command sequences over a few clients and IDs, weighted so locked accounts, settlements and overflows actually happen. After every command, `total = available + held`, and a rejected command leaves the ledger equal to its copy from before. Others check that every balance prints with exactly four decimals, that a positive balance parses back to the same amount, and that subtracting an added amount restores a balance.
+- **Sample data runs through the real binary.** Each folder in `tests/fixtures/` holds an input, its expected accounts and its expected warnings, and `tests/cli.rs` runs the built binary on every folder, as the grader does. The first case is the spec's example.
+- **Built test-first (TDD).** Each test was written before its code and seen failing for the expected reason, first against a stub that did nothing, then against bugs planted one at a time, to confirm it catches them.
+
 ## Efficiency
 
 The input is read as a stream, one row at a time. All state is kept in memory:
@@ -100,3 +126,15 @@ The compiler and linter enforce the no-panic policy:
 - `unsafe` code is forbidden.
 - `unwrap`, `expect`, `panic!` and slice indexing are denied outside tests.
 - Arithmetic that could overflow is denied unless it goes through checked operations.
+
+Every problem is one of three kinds, each with its own error type:
+
+| Kind | Example | Result |
+|---|---|---|
+| Malformed row (rule 10) | unknown type, bad amount | skipped; a warning; processing continues |
+| Rejected row (rule 8) | insufficient funds, locked account | ledger unchanged; a warning; processing continues |
+| Fatal (rule 11) | invalid header, unreadable file, failed write | non-zero exit; one message on stderr |
+
+- Warnings name the line, such as `line 4: rejected: insufficient available funds`, and go to stderr, so stdout carries only the account CSV.
+- Write failures are reported, never dropped: output and warnings are flushed before success is returned.
+- Nothing knowingly dangerous is done. The only errors ignored on purpose come after a fatal error: failing to print the error message or the last warnings. There is nowhere left to report them, and the exit code already says the run failed.
