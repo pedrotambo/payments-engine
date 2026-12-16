@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::thread;
 
-pub use crate::engine::Partitioning;
+pub use crate::engine::partitioning::Partitioning;
 
 use crate::domain::transaction_processor::TransactionProcessor;
-use crate::engine::Router;
+use crate::engine::router::Router;
 use crate::io::input::{InputError, Row};
 
 /// Why the run stopped: the input could not be read, or the output or a warning could not be written (README rule 11).
@@ -59,7 +59,7 @@ pub fn run_concurrent<R: Read + Send>(
             .into_iter()
             .map(|jobs| {
                 let warnings = warning_sender.clone();
-                scope.spawn(move || engine::work(jobs, warnings))
+                scope.spawn(move || engine::worker::work(jobs, warnings))
             })
             .collect();
         let readers: Vec<_> = inputs
@@ -68,8 +68,9 @@ pub fn run_concurrent<R: Read + Send>(
             .map(|(stream, input)| {
                 let (router, warnings) = (router.for_another_stream(), warning_sender.clone());
                 let run_failed = &run_failed;
-                scope
-                    .spawn(move || engine::read_stream(stream, input, router, warnings, run_failed))
+                scope.spawn(move || {
+                    engine::reader::read_stream(stream, input, router, warnings, run_failed)
+                })
             })
             .collect();
         drop((router, warning_sender));
