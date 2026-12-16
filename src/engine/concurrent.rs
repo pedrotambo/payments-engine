@@ -1,21 +1,28 @@
 //! Wires readers, router and workers together, and joins every thread before writing anything.
 
+mod partitioning;
+mod reader;
+mod router;
+mod warning;
+mod worker;
+
 use std::io::{Read, Write};
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread::{self, ScopedJoinHandle};
 
-use crate::engine::partitioning::Partitioning;
-use crate::engine::router::{self, Router};
 use crate::engine::run_error::RunError;
 use crate::engine::transaction_processor::TransactionProcessor;
-use crate::engine::warning::Warning;
-use crate::engine::{reader, worker};
 use crate::io;
 
+pub use partitioning::Partitioning;
+
+use router::Router;
+use warning::Warning;
+
 /// How many warnings the warning channel holds before a sender waits.
-pub const WARNING_CHANNEL_CAPACITY: usize = 1024;
+const WARNING_CHANNEL_CAPACITY: usize = 1024;
 
 /// Like sequential::run, but reads each input on its own thread and processes each partition on its worker; a failing input only warns.
 pub fn run<R: Read + Send>(

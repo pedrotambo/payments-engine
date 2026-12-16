@@ -4,12 +4,12 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 
-use crate::engine::router::Router;
-use crate::engine::warning::{Origin, Warning};
+use crate::engine::concurrent::router::Router;
+use crate::engine::concurrent::warning::{Origin, Warning};
 use crate::io::input::{self, InputError, Row};
 
 /// Routes one input's commands and warns about its bad rows; stops at an input error or once the run has failed.
-pub fn route_stream(
+pub(super) fn route_stream(
     stream: usize,
     input: impl Read,
     mut router: Router,
@@ -56,8 +56,8 @@ mod tests {
     use crate::domain::command::{Command, Kind};
     use crate::domain::id::{ClientId, TxId};
     use crate::engine::concurrent::WARNING_CHANNEL_CAPACITY;
-    use crate::engine::partitioning::{PartitionId, Partitioning};
-    use crate::engine::router::{BATCH_SIZE, Batch, Job, job_channels};
+    use crate::engine::concurrent::partitioning::{PartitionId, Partitioning};
+    use crate::engine::concurrent::router::{BATCH_SIZE, Batch, Job, job_channels};
 
     fn partitioning(partition_count: u16, worker_count: usize) -> Partitioning {
         Partitioning {

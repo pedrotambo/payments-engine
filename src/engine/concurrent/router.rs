@@ -5,32 +5,34 @@ use std::num::NonZeroUsize;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use crate::domain::command::Command;
-use crate::engine::partitioning::{PartitionId, Partitioning};
-use crate::engine::warning::Origin;
+use crate::engine::concurrent::partitioning::{PartitionId, Partitioning};
+use crate::engine::concurrent::warning::Origin;
 
 /// How many jobs a router gathers for one worker before sending them, so a send wakes the worker once per batch.
-pub const BATCH_SIZE: usize = 256;
+pub(super) const BATCH_SIZE: usize = 256;
 
 /// How many batches a worker's job channel holds before a router waits: 1024 jobs.
-pub const JOB_CHANNEL_CAPACITY: usize = 1024 / BATCH_SIZE;
+pub(super) const JOB_CHANNEL_CAPACITY: usize = 1024 / BATCH_SIZE;
 
 /// One command for a worker, with the partition whose TransactionProcessor processes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Job {
-    pub origin: Origin,
-    pub partition_id: PartitionId,
-    pub command: Command,
+pub(super) struct Job {
+    pub(super) origin: Origin,
+    pub(super) partition_id: PartitionId,
+    pub(super) command: Command,
 }
 
 /// The jobs a router sends to one worker in one channel message.
-pub type Batch = Vec<Job>;
+pub(super) type Batch = Vec<Job>;
 
 /// A worker's job channel is closed: the run failed or the worker panicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorkerStopped;
+pub(super) struct WorkerStopped;
 
 /// Makes one bounded job channel per worker and returns the senders and receivers in worker order.
-pub fn job_channels(worker_count: NonZeroUsize) -> (Vec<SyncSender<Batch>>, Vec<Receiver<Batch>>) {
+pub(super) fn job_channels(
+    worker_count: NonZeroUsize,
+) -> (Vec<SyncSender<Batch>>, Vec<Receiver<Batch>>) {
     (0..worker_count.get())
         .map(|_| sync_channel(JOB_CHANNEL_CAPACITY))
         .unzip()
@@ -38,7 +40,7 @@ pub fn job_channels(worker_count: NonZeroUsize) -> (Vec<SyncSender<Batch>>, Vec<
 
 /// Sends each command to the worker that owns its client's partition, in batches.
 #[derive(Debug)]
-pub struct Router {
+pub(super) struct Router {
     partitioning: Partitioning,
     lanes: Vec<Lane>,
 }
@@ -60,7 +62,7 @@ impl Lane {
 
 impl Router {
     /// Routes to the workers behind `senders`, given in worker order, starting with empty batches.
-    pub fn new(partitioning: Partitioning, senders: Vec<SyncSender<Batch>>) -> Self {
+    pub(super) fn new(partitioning: Partitioning, senders: Vec<SyncSender<Batch>>) -> Self {
         let lanes = senders
             .into_iter()
             .map(|sender| Lane {
@@ -75,7 +77,7 @@ impl Router {
     }
 
     /// Adds the command to its worker's batch and sends the batch once it holds BATCH_SIZE jobs.
-    pub fn route(&mut self, origin: Origin, command: Command) -> Result<(), WorkerStopped> {
+    pub(super) fn route(&mut self, origin: Origin, command: Command) -> Result<(), WorkerStopped> {
         let partition_id = self.partitioning.partition_of(command.client_id);
         let worker = self.partitioning.worker_of(partition_id);
         let lane = self.lanes.get_mut(worker).ok_or(WorkerStopped)?;
@@ -91,7 +93,7 @@ impl Router {
     }
 
     /// Sends every worker's unfinished batch; a stream calls it once it has no more rows.
-    pub fn flush(&mut self) -> Result<(), WorkerStopped> {
+    pub(super) fn flush(&mut self) -> Result<(), WorkerStopped> {
         for lane in &mut self.lanes {
             if !lane.batch.is_empty() {
                 lane.send_batch()?;

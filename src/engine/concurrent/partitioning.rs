@@ -6,7 +6,7 @@ use crate::domain::id::ClientId;
 
 /// One of the fixed partitions; a partition holds one TransactionProcessor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PartitionId(pub(super) u16);
+pub(super) struct PartitionId(pub(super) u16);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Partitioning {
@@ -15,12 +15,12 @@ pub struct Partitioning {
 }
 
 impl Partitioning {
-    pub(crate) fn partition_of(&self, client_id: ClientId) -> PartitionId {
+    pub(super) fn partition_of(&self, client_id: ClientId) -> PartitionId {
         PartitionId(client_id.0 % self.partition_count)
     }
 
     /// Returns the index of the worker that owns the partition, below `worker_count`.
-    pub(crate) fn worker_of(&self, partition_id: PartitionId) -> usize {
+    pub(super) fn worker_of(&self, partition_id: PartitionId) -> usize {
         usize::from(partition_id.0) % self.worker_count
     }
 }

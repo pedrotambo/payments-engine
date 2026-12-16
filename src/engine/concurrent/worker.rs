@@ -3,13 +3,13 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, SyncSender};
 
-use crate::engine::partitioning::PartitionId;
-use crate::engine::router::Batch;
+use crate::engine::concurrent::partitioning::PartitionId;
+use crate::engine::concurrent::router::Batch;
+use crate::engine::concurrent::warning::Warning;
 use crate::engine::transaction_processor::TransactionProcessor;
-use crate::engine::warning::Warning;
 
 /// Processes jobs into each partition's TransactionProcessor until the job channel closes or the warning receiver is gone.
-pub fn process_jobs(
+pub(super) fn process_jobs(
     batches: Receiver<Batch>,
     warnings: SyncSender<Warning>,
 ) -> Vec<TransactionProcessor> {
@@ -39,8 +39,8 @@ mod tests {
     use super::*;
     use crate::domain::command::{Command, Kind};
     use crate::domain::id::{ClientId, TxId};
-    use crate::engine::router::Job;
-    use crate::engine::warning::Origin;
+    use crate::engine::concurrent::router::Job;
+    use crate::engine::concurrent::warning::Origin;
 
     fn deposit(client_id: u16, tx_id: u32, value: &str) -> Command {
         Command {

@@ -7,9 +7,9 @@ use crate::io::input::{InputError, RowError};
 
 /// Where a command came from: its input stream and line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Origin {
-    pub stream: usize,
-    pub line: u64,
+pub(super) struct Origin {
+    pub(super) stream: usize,
+    pub(super) line: u64,
 }
 
 impl fmt::Display for Origin {
@@ -19,7 +19,7 @@ impl fmt::Display for Origin {
 }
 
 #[derive(Debug)]
-pub enum Warning {
+pub(super) enum Warning {
     Skipped {
         origin: Origin,
         error: RowError,
