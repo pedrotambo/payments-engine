@@ -97,16 +97,16 @@ stream 1 → reader + router ─┼→ channel → worker 1 → partitions 1, W+
 7. **IDs are checked within each client; uniqueness across clients is trusted.** The spec guarantees globally unique IDs, so whatever produces the input must ensure it. Within a client, a deposit or withdrawal reusing the ID of an accepted transaction is rejected, which catches a replayed row. If the guarantee breaks anyway, each client's disputes still reach only its own transactions (rule 4).
    *Not chosen:* checking across all clients. It re-checks a guarantee, and once clients are split across workers it needs a set shared by all of them, with each ID claimed before its command and released if the command is rejected.
 
-### Rejected rows
+### Rejected, skipped and fatal
 
-8. **A rejected row changes nothing and leaves no trace** beyond a warning on stderr. This covers insufficient funds, a locked account, a repeated ID, an unknown transaction, an invalid dispute step, arithmetic overflow and malformed rows. A rejected row's ID stays free.
+8. **A rejected row changes nothing and leaves no trace** beyond a warning on stderr. Rows are rejected for insufficient funds, a locked account, a repeated ID, an unknown transaction, an invalid dispute step or an overflow; a skipped row (rule 10) changes nothing either. A rejected row's ID stays free.
    *Not chosen:* reserving the IDs of failed withdrawals. Valid input gives the same output either way, and it adds a "seen but never applied" state.
 9. **Accounts are created only by accepted rows.** A client whose rows were all rejected is not in the output.
    *Not chosen:* creating an account for any row that names a client, the literal reading of "if a client doesn't exist create a new record". It contradicts rule 8.
 10. **Malformed rows are skipped, and processing continues.** Malformed means:
     - an unknown type, including one in a different case such as `Deposit`;
     - a deposit or withdrawal with a missing amount, or an amount of zero or less;
-    - an amount with more than four decimal places, even trailing zeros such as `1.00000` (rejected, never rounded);
+    - an amount with more than four decimal places, even trailing zeros such as `1.00000` (skipped, never rounded);
     - an amount that is not digits with an optional point between digits, such as `.5`, `5.`, `+1` or `1e5`;
     - an amount on a dispute, resolve or chargeback (an empty amount column, as in the spec's examples, is not an amount);
     - a client that is not a `u16` or a tx that is not a `u32`;
