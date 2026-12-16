@@ -66,7 +66,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
   - `Amount` is the amount on a row. It is always greater than zero, checked once when the row is parsed.
   - `Balance` is an account balance. It is signed, because balances may go negative (rule 2).
   - *Rejected:* `rust_decimal`. It takes twice the memory and accepts any precision, so amounts with more than four decimals would still need rejecting by hand.
-- **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and an `Action`: a deposit or a withdrawal with its amount, or a dispute, resolve or chargeback of an earlier deposit. Only deposits and withdrawals carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
+- **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and a `Kind`: a deposit or a withdrawal with its amount, or a dispute, resolve or chargeback of an earlier deposit. Only deposits and withdrawals carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
 - **Whitespace is trimmed once, by the CSV reader** (`csv::Trim::All`), so `deposit, 1, 1, 1.0` parses. `Amount` itself rejects surrounding spaces, so trimming happens in exactly one place.
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
   - A deposit, dispute, resolve or chargeback returns the new account together with the deposit's new state, so the bank stores both or neither.

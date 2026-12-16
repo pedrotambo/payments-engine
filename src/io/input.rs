@@ -5,7 +5,7 @@ use std::io::Read;
 use csv::{ReaderBuilder, StringRecord, Trim};
 
 use crate::domain::amount::AmountError;
-use crate::domain::command::{Action, Command};
+use crate::domain::command::{Command, Kind};
 use crate::domain::id::{ClientId, TxId};
 
 const HEADER: [&str; 4] = ["type", "client", "tx", "amount"];
@@ -116,22 +116,22 @@ fn parse(record: &StringRecord) -> Result<Command, RowError> {
         .map(TxId)
         .map_err(|_| RowError::InvalidTxId)?;
     let amount = record.get(3).filter(|amount| !amount.is_empty());
-    let action = match (field(0), amount) {
-        ("deposit", Some(amount)) => Action::Deposit(amount.parse()?),
-        ("withdrawal", Some(amount)) => Action::Withdrawal(amount.parse()?),
+    let kind = match (field(0), amount) {
+        ("deposit", Some(amount)) => Kind::Deposit(amount.parse()?),
+        ("withdrawal", Some(amount)) => Kind::Withdrawal(amount.parse()?),
         ("deposit" | "withdrawal", None) => return Err(RowError::MissingAmount),
-        ("dispute", None) => Action::Dispute,
-        ("resolve", None) => Action::Resolve,
-        ("chargeback", None) => Action::Chargeback,
+        ("dispute", None) => Kind::Dispute,
+        ("resolve", None) => Kind::Resolve,
+        ("chargeback", None) => Kind::Chargeback,
         ("dispute" | "resolve" | "chargeback", Some(_)) => {
             return Err(RowError::UnexpectedAmount);
         }
-        (kind, _) => return Err(RowError::UnknownType(kind.to_owned())),
+        (other, _) => return Err(RowError::UnknownType(other.to_owned())),
     };
     Ok(Command {
         client_id,
         tx_id,
-        action,
+        kind,
     })
 }
 
@@ -144,13 +144,13 @@ mod tests {
         read(input).unwrap().map(Result::unwrap).collect()
     }
 
-    fn row(line: u64, client_id: u16, tx_id: u32, action: Action) -> Row {
+    fn row(line: u64, client_id: u16, tx_id: u32, kind: Kind) -> Row {
         Row {
             line,
             command: Ok(Command {
                 client_id: ClientId(client_id),
                 tx_id: TxId(tx_id),
-                action,
+                kind,
             }),
         }
     }
@@ -177,11 +177,11 @@ mod tests {
         assert_eq!(
             rows(input.as_bytes()),
             vec![
-                row(2, 1, 1, Action::Deposit(amount("1.0"))),
-                row(3, 2, 5, Action::Withdrawal(amount("3.0"))),
-                row(4, 1, 1, Action::Dispute),
-                row(5, 1, 1, Action::Resolve),
-                row(6, 1, 1, Action::Chargeback),
+                row(2, 1, 1, Kind::Deposit(amount("1.0"))),
+                row(3, 2, 5, Kind::Withdrawal(amount("3.0"))),
+                row(4, 1, 1, Kind::Dispute),
+                row(5, 1, 1, Kind::Resolve),
+                row(6, 1, 1, Kind::Chargeback),
             ]
         );
     }
@@ -235,7 +235,7 @@ mod tests {
             vec![
                 skipped(2, RowError::UnknownType("transfer".into())),
                 skipped(3, RowError::NotUtf8),
-                row(4, 1, 3, Action::Deposit(amount("1.0"))),
+                row(4, 1, 3, Kind::Deposit(amount("1.0"))),
             ]
         );
     }
@@ -250,8 +250,8 @@ mod tests {
             rows(input.as_bytes()),
             vec![
                 skipped(2, RowError::Amount(AmountError::Malformed)),
-                row(3, 2, 2, Action::Deposit(amount("5.0"))),
-                row(4, 3, 3, Action::Deposit(amount("7.0"))),
+                row(3, 2, 2, Kind::Deposit(amount("5.0"))),
+                row(4, 3, 3, Kind::Deposit(amount("7.0"))),
             ]
         );
     }
@@ -288,7 +288,7 @@ mod tests {
         let mut rows = read(input.chain(Unreadable)).unwrap();
         assert_eq!(
             rows.next().map(Result::unwrap),
-            Some(row(2, 1, 1, Action::Deposit(amount("1.0"))))
+            Some(row(2, 1, 1, Kind::Deposit(amount("1.0"))))
         );
         assert!(matches!(rows.next(), Some(Err(InputError::Read(_)))));
     }

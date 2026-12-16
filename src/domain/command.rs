@@ -7,11 +7,11 @@ use crate::domain::id::{ClientId, TxId};
 pub struct Command {
     pub client_id: ClientId,
     pub tx_id: TxId,
-    pub action: Action,
+    pub kind: Kind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
+pub enum Kind {
     Deposit(Amount),
     Withdrawal(Amount),
     Dispute,

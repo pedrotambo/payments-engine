@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::domain::account::{Account, AccountState, Transition};
-use crate::domain::command::{Action, Command};
+use crate::domain::command::{Command, Kind};
 use crate::domain::deposit::Deposit;
 use crate::domain::id::{ClientId, TxId};
 use crate::domain::rejection::Rejection;
@@ -26,30 +26,30 @@ impl Bank {
         let Command {
             client_id,
             tx_id,
-            action,
+            kind,
         } = command;
-        let (account, transaction) = match action {
-            Action::Deposit(amount) => {
+        let (account, transaction) = match kind {
+            Kind::Deposit(amount) => {
                 self.ensure_unused(client_id, tx_id)?;
                 let Transition { account, deposit } = self.account(client_id).deposit(amount)?;
                 (account, Transaction::Deposit(deposit))
             }
-            Action::Withdrawal(amount) => {
+            Kind::Withdrawal(amount) => {
                 self.ensure_unused(client_id, tx_id)?;
                 let account = self.account(client_id).withdraw(amount)?;
                 (account, Transaction::Withdrawal)
             }
-            Action::Dispute => {
+            Kind::Dispute => {
                 let deposit = self.deposit_of(client_id, tx_id)?;
                 let Transition { account, deposit } = self.account(client_id).dispute(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
-            Action::Resolve => {
+            Kind::Resolve => {
                 let deposit = self.deposit_of(client_id, tx_id)?;
                 let Transition { account, deposit } = self.account(client_id).resolve(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
-            Action::Chargeback => {
+            Kind::Chargeback => {
                 let deposit = self.deposit_of(client_id, tx_id)?;
                 let Transition { account, deposit } =
                     self.account(client_id).chargeback(deposit)?;
@@ -111,7 +111,7 @@ mod tests {
         Command {
             client_id: ClientId(client_id),
             tx_id: TxId(tx_id),
-            action: Action::Deposit(amount(value)),
+            kind: Kind::Deposit(amount(value)),
         }
     }
 
@@ -119,7 +119,7 @@ mod tests {
         Command {
             client_id: ClientId(client_id),
             tx_id: TxId(tx_id),
-            action: Action::Withdrawal(amount(value)),
+            kind: Kind::Withdrawal(amount(value)),
         }
     }
 
@@ -127,7 +127,7 @@ mod tests {
         Command {
             client_id: ClientId(client_id),
             tx_id: TxId(tx_id),
-            action: Action::Dispute,
+            kind: Kind::Dispute,
         }
     }
 
@@ -135,7 +135,7 @@ mod tests {
         Command {
             client_id: ClientId(client_id),
             tx_id: TxId(tx_id),
-            action: Action::Resolve,
+            kind: Kind::Resolve,
         }
     }
 
@@ -143,7 +143,7 @@ mod tests {
         Command {
             client_id: ClientId(client_id),
             tx_id: TxId(tx_id),
-            action: Action::Chargeback,
+            kind: Kind::Chargeback,
         }
     }
 
@@ -544,18 +544,18 @@ mod tests {
             prop_oneof![9 => 1..=1_000_000_i64, 1 => (i64::MAX - 10_000)..=i64::MAX]
                 .prop_map(amount_from_units)
         };
-        let action = prop_oneof![
-            3 => amounts().prop_map(Action::Deposit),
-            2 => amounts().prop_map(Action::Withdrawal),
-            2 => Just(Action::Dispute),
-            1 => Just(Action::Resolve),
-            1 => Just(Action::Chargeback),
+        let kind = prop_oneof![
+            3 => amounts().prop_map(Kind::Deposit),
+            2 => amounts().prop_map(Kind::Withdrawal),
+            2 => Just(Kind::Dispute),
+            1 => Just(Kind::Resolve),
+            1 => Just(Kind::Chargeback),
         ];
         let client_id = prop_oneof![4 => Just(None), 1 => (0..=2_u16).prop_map(Some)];
-        (1..=8_u16, client_id, action).prop_map(|(tx_id, client_id, action)| Command {
+        (1..=8_u16, client_id, kind).prop_map(|(tx_id, client_id, kind)| Command {
             client_id: ClientId(client_id.unwrap_or(tx_id % 3)),
             tx_id: TxId(tx_id.into()),
-            action,
+            kind,
         })
     }
 
