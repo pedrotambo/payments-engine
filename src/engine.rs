@@ -1,13 +1,20 @@
 //! Splits clients into fixed partitions, each owned by one worker, so workers share no state.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::io::Read;
 use std::num::{NonZeroU16, NonZeroUsize};
-use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use crate::domain::bank::Bank;
 use crate::domain::command::Command;
 use crate::domain::id::ClientId;
 use crate::domain::rejection::Rejection;
+use crate::io::input::{self, InputError, Row, RowError};
+
+/// How many messages a job or warning channel holds before its sender waits.
+pub const CHANNEL_CAPACITY: usize = 1024;
 
 /// One of the fixed partitions; a partition holds one Bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,12 +27,12 @@ pub struct Partitioning {
 }
 
 impl Partitioning {
-    pub fn partition_of(&self, client_id: ClientId) -> PartitionId {
+    pub(crate) fn partition_of(&self, client_id: ClientId) -> PartitionId {
         PartitionId(client_id.0 % self.partition_count)
     }
 
     /// Returns the index of the worker that owns the partition, below `worker_count`.
-    pub fn worker_of(&self, partition_id: PartitionId) -> usize {
+    pub(crate) fn worker_of(&self, partition_id: PartitionId) -> usize {
         usize::from(partition_id.0) % self.worker_count
     }
 }
@@ -45,12 +52,112 @@ pub struct Job {
     pub command: Command,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "stream {}, line {}", self.stream, self.line)
+    }
+}
+
+#[derive(Debug)]
 pub enum Warning {
+    Skipped {
+        origin: Origin,
+        error: RowError,
+    },
     Rejected {
         origin: Origin,
         rejection: Rejection,
     },
+    Stopped {
+        stream: usize,
+        error: InputError,
+    },
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Skipped { origin, error } => write!(f, "{origin}: skipped: {error}"),
+            Self::Rejected { origin, rejection } => write!(f, "{origin}: rejected: {rejection}"),
+            Self::Stopped { stream, error } => write!(f, "stream {stream}: stopped: {error}"),
+        }
+    }
+}
+
+/// A worker's job channel is closed: the run failed or the worker panicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkerStopped;
+
+/// Sends each command to the worker that owns its client's partition.
+#[derive(Debug, Clone)]
+pub struct Router {
+    partitioning: Partitioning,
+    senders: Vec<SyncSender<Job>>,
+}
+
+impl Router {
+    /// Makes one bounded job channel per worker and returns the receivers in worker order.
+    pub fn new(partitioning: Partitioning) -> (Self, Vec<Receiver<Job>>) {
+        let (senders, receivers) = (0..partitioning.worker_count.get())
+            .map(|_| sync_channel(CHANNEL_CAPACITY))
+            .unzip();
+        (
+            Self {
+                partitioning,
+                senders,
+            },
+            receivers,
+        )
+    }
+
+    pub fn route(&self, origin: Origin, command: Command) -> Result<(), WorkerStopped> {
+        let partition_id = self.partitioning.partition_of(command.client_id);
+        let worker = self.partitioning.worker_of(partition_id);
+        let sender = self.senders.get(worker).ok_or(WorkerStopped)?;
+        let job = Job {
+            origin,
+            partition_id,
+            command,
+        };
+        sender.send(job).map_err(|_| WorkerStopped)
+    }
+}
+
+/// Routes one input's commands and warns about its bad rows; stops at an input error or once the run has failed.
+pub fn read_stream(
+    stream: usize,
+    input: impl Read,
+    router: Router,
+    warnings: SyncSender<Warning>,
+    run_failed: &AtomicBool,
+) {
+    if let Err(error) = route_rows(stream, input, &router, &warnings, run_failed) {
+        let _ = warnings.send(Warning::Stopped { stream, error });
+    }
+}
+
+fn route_rows(
+    stream: usize,
+    input: impl Read,
+    router: &Router,
+    warnings: &SyncSender<Warning>,
+    run_failed: &AtomicBool,
+) -> Result<(), InputError> {
+    for row in input::read(input)? {
+        if run_failed.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let Row { line, command } = row?;
+        let origin = Origin { stream, line };
+        let delivered = match command {
+            Ok(command) => router.route(origin, command).is_ok(),
+            Err(error) => warnings.send(Warning::Skipped { origin, error }).is_ok(),
+        };
+        if !delivered {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 /// Processes jobs into each partition's Bank until the job channel closes or the warning receiver is gone.
@@ -206,6 +313,10 @@ mod tests {
         (banks, warning_receiver.iter().collect())
     }
 
+    fn lines(warnings: Vec<Warning>) -> Vec<String> {
+        warnings.iter().map(Warning::to_string).collect()
+    }
+
     fn accounts_per_bank(banks: &[Bank]) -> Vec<Vec<(u16, String)>> {
         let mut per_bank: Vec<Vec<_>> = banks
             .iter()
@@ -268,11 +379,8 @@ mod tests {
 
         assert_eq!(accounts_per_bank(&banks), vec![vec![(1, "1.0000".into())]]);
         assert_eq!(
-            warnings,
-            vec![Warning::Rejected {
-                origin: Origin { stream: 3, line: 7 },
-                rejection: Rejection::InsufficientFunds,
-            }]
+            lines(warnings),
+            ["stream 3, line 7: rejected: insufficient available funds"]
         );
     }
 
@@ -291,5 +399,149 @@ mod tests {
         );
 
         assert_eq!(accounts_per_bank(&banks), vec![vec![(1, "1.0000".into())]]);
+    }
+
+    struct FailsOnRead;
+
+    impl Read for FailsOnRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("read failed"))
+        }
+    }
+
+    fn read_into_one_worker(stream: usize, input: impl Read) -> (Vec<Job>, Vec<String>) {
+        let (router, job_receivers) = Router::new(partitioning(1, 1));
+        let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
+        read_stream(
+            stream,
+            input,
+            router,
+            warning_sender,
+            &AtomicBool::new(false),
+        );
+        let jobs = job_receivers.iter().flat_map(Receiver::try_iter).collect();
+        (jobs, lines(warning_receiver.iter().collect()))
+    }
+
+    #[test]
+    fn the_router_sends_a_command_to_the_worker_that_owns_its_partition() {
+        let (router, job_receivers) = Router::new(partitioning(4, 2));
+        let origin = Origin { stream: 1, line: 2 };
+
+        router.route(origin, deposit(5, 1, "1.0")).unwrap();
+
+        assert_eq!(job_receivers[0].try_iter().count(), 0);
+        assert_eq!(
+            job_receivers[1].try_iter().collect::<Vec<_>>(),
+            vec![Job {
+                origin,
+                partition_id: PartitionId(1),
+                command: deposit(5, 1, "1.0"),
+            }]
+        );
+    }
+
+    #[test]
+    fn the_router_reports_a_stopped_worker() {
+        let (router, job_receivers) = Router::new(partitioning(1, 1));
+        drop(job_receivers);
+
+        let routed = router.route(Origin { stream: 0, line: 2 }, deposit(1, 1, "1.0"));
+
+        assert_eq!(routed, Err(WorkerStopped));
+    }
+
+    #[test]
+    fn a_stream_routes_its_commands_and_warns_about_skipped_rows() {
+        let input = "type,client,tx,amount\ndeposit,1,1,1.0\nbogus,1,2,1.0\nwithdrawal,1,3,0.5\n";
+
+        let (jobs, warnings) = read_into_one_worker(2, input.as_bytes());
+
+        assert_eq!(
+            jobs,
+            vec![
+                Job {
+                    origin: Origin { stream: 2, line: 2 },
+                    partition_id: PartitionId(0),
+                    command: deposit(1, 1, "1.0"),
+                },
+                Job {
+                    origin: Origin { stream: 2, line: 4 },
+                    partition_id: PartitionId(0),
+                    command: withdrawal(1, 3, "0.5"),
+                },
+            ]
+        );
+        assert_eq!(
+            warnings,
+            ["stream 2, line 3: skipped: unknown transaction type \"bogus\""]
+        );
+    }
+
+    #[test]
+    fn a_stream_with_a_bad_header_stops_with_a_warning() {
+        let input = "kind,client,tx,amount\ndeposit,1,1,1.0\n";
+
+        let (jobs, warnings) = read_into_one_worker(2, input.as_bytes());
+
+        assert_eq!(jobs, vec![]);
+        assert_eq!(
+            warnings,
+            ["stream 2: stopped: header must be: type, client, tx, amount"]
+        );
+    }
+
+    #[test]
+    fn a_stream_that_fails_mid_file_stops_after_routing_the_rows_before() {
+        let input = "type,client,tx,amount\ndeposit,1,1,1.0\n"
+            .as_bytes()
+            .chain(FailsOnRead);
+
+        let (jobs, warnings) = read_into_one_worker(2, input);
+
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(
+            warnings,
+            ["stream 2: stopped: cannot read input: read failed"]
+        );
+    }
+
+    #[test]
+    fn a_stream_stops_once_its_worker_has_stopped() {
+        let (router, job_receivers) = Router::new(partitioning(1, 1));
+        drop(job_receivers);
+        let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
+        let input = "type,client,tx,amount\ndeposit,1,1,1.0\nbogus,1,2,1.0\n";
+
+        read_stream(
+            0,
+            input.as_bytes(),
+            router,
+            warning_sender,
+            &AtomicBool::new(false),
+        );
+
+        assert_eq!(
+            lines(warning_receiver.iter().collect()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_stream_stops_once_no_one_receives_its_warnings() {
+        let (router, job_receivers) = Router::new(partitioning(1, 1));
+        let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
+        drop(warning_receiver);
+        let input = "type,client,tx,amount\nbogus,1,1,1.0\ndeposit,1,2,1.0\n";
+
+        read_stream(
+            0,
+            input.as_bytes(),
+            router,
+            warning_sender,
+            &AtomicBool::new(false),
+        );
+
+        assert_eq!(job_receivers[0].try_iter().count(), 0);
     }
 }
