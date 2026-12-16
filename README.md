@@ -148,22 +148,18 @@ A long-running server is not built: `concurrent::run` returns once every stream 
 
 ## Safety and Errors
 
-The compiler and linter enforce the no-panic policy:
-- `unsafe` code is forbidden.
-- `unwrap`, `expect`, `panic!` and slice indexing are denied outside tests.
-- Arithmetic that could overflow is denied unless it goes through checked operations.
+The compiler and linter enforce the no-panic policy: `unsafe` code is forbidden; `unwrap`, `expect`, `panic!` and slice indexing are denied outside tests; and arithmetic that could overflow is denied unless it goes through checked operations.
 
 Every problem is one of three kinds, each with its own error type:
 
 | Kind | Example | Result |
 |---|---|---|
-| Malformed row (rule 10) | unknown type, bad amount | skipped; a warning; processing continues |
-| Rejected row (rule 8) | insufficient funds, locked account | state unchanged; a warning; processing continues |
+| Malformed row (rule 10) | unknown type, bad amount | skipped; `line N: skipped: …` on stderr; processing continues |
+| Rejected row (rule 8) | insufficient funds, locked account | state unchanged; `line N: rejected: …` on stderr; processing continues |
 | Fatal (rule 11) | invalid header, unreadable file, failed write | non-zero exit; one message on stderr |
 
-- Warnings name the line, such as `line 4: rejected: insufficient available funds`, so stdout carries only the account CSV.
-- Write failures are reported, never dropped: output and warnings are flushed before success is returned.
-- The only errors ignored on purpose come after a fatal error: failing to print its message or the last warnings. There is nowhere left to report them, and the exit code already says the run failed.
+- **Write failures are never dropped:** output and warnings are flushed before success is returned.
+- **The only errors ignored on purpose come after the run has already failed:** printing the fatal message, and a reader sending its last batch or its `stopped` warning. Nowhere is left to report them, and the exit code or returned error already says the run failed.
 
 ## With more time
 
