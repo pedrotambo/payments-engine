@@ -28,7 +28,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 ### Transaction IDs
 
 7. **IDs are checked within each client; uniqueness across clients is a guarantee of the input.** The spec states that transaction IDs are globally unique, and the engine relies on it without checking. Whatever produces the input must ensure it: the source of the file, or, in a server, the edge that accepts the streams. Within a client, a deposit or withdrawal whose ID was already used by an accepted transaction of that client is rejected, which catches a replayed row. If the guarantee is broken anyway, two clients may hold the same ID, and each client's disputes reach only its own transaction (rule 4).
-   *Rejected:* checking across all clients. It re-checks what the input already guarantees, and once clients are split across workers it needs state shared by all of them, with an ID claimed before each command and released when the command is rejected (rule 8). See Design and Scaling.
+   *Rejected:* checking across all clients. It re-checks what the input already guarantees, and once clients are split across workers it needs state shared by all of them, with an ID claimed before each command and released when the command is rejected (rule 8). See Scaling.
 
 ### Rejected rows
 
@@ -96,7 +96,7 @@ Most bugs are ruled out by the types before any test runs:
 - **A deposit's state is private.** It moves only through its own `dispute`, `resolve` and `chargeback`, which refuse any step outside `Undisputed -> Disputed -> Resolved | ChargedBack`, so no code can set a final state back or skip a step.
 - **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute, resolve or chargeback returns the new account and the deposit's new state together, so the client book stores both or neither.
 - **A client exists only after an accepted command.** `ClientBook::open` is its only constructor and takes the client's first command, so a book whose commands were all rejected cannot exist (rule 9).
-- **Code outside the domain gets a copy,** an `AccountSnapshot`, so it can read balances but not change them. Only `run` and its error type are public.
+- **Code outside the domain gets a copy,** an `AccountSnapshot`, so it can read balances but not change them. Only `run`, `run_concurrent`, `Partitioning` and their error type are public.
 
 ### Tests
 
@@ -121,6 +121,53 @@ To handle the worst case, the transaction map would move to disk, in an embedded
 *Rejected:*
 - **A dispute window,** which forgets old deposits. It changes a business rule the input does not state.
 - **Two passes over the file,** storing only deposits that are later disputed. A stream cannot be read twice.
+
+## Scaling
+
+The binary reads one file on one thread with `run`. The library also offers `run_concurrent`, which reads many streams at once, the way a server taking many TCP streams would. It is built and tested against `run`, but the binary does not use it (see Measured).
+
+### Many streams: `run_concurrent`
+
+- **Clients are split into fixed partitions, and partitions among workers.** A client's partition is `client_id % P`, and each partition is one `TransactionProcessor`. Worker `w` of `W` owns the partitions where `partition % W == w` and is the only thread that touches them, so workers share no mutable state and take no locks.
+  *Rejected:* one worker per partition (changing `W` would move clients between partitions); one partition per client (65,536 processors, each with its own map).
+- **Fixed partitions keep a client's place stable.** `W` can change without remapping any client, and a partition is the unit a server would move between workers or persist.
+- **Each stream has its own reader thread and router.** The router sends each command to the worker that owns its partition, over one bounded channel per worker. A worker processes its channel in order, so a client's rows from one stream keep their order. Across streams, a client's rows are processed in the order their batches reach the worker; real-time order across streams has to be guaranteed upstream (rule 12).
+- **Global ID uniqueness is trusted (rule 7),** so no worker needs another worker's IDs. Checking it would need a set shared by every worker, with an ID claimed before each command and released when the command is rejected. It is also the only check that would reach past one client, so trusting it is what keeps a `ClientBook` the unit every rule applies to.
+- **Commands travel in batches of 256 per worker.** Sending one command at a time made one stream 5× slower than `run`: every send woke a parked worker for well under a microsecond of work. Batches of 64 were slower, and batches of 1,024 no faster.
+- **A failure stops as little as it can, and stdout gets all or nothing.**
+  - A stream that cannot be read, or has an invalid header, stops alone with `stream S: stopped: …`. The other streams continue, and the run succeeds.
+  - A warning that cannot be written stops every stream, and the run returns the error.
+  - A panic in any thread reaches the caller, before any output.
+  - Accounts are written only after every thread has finished.
+  - *Limit:* readers check for a failed run between rows, so a reader blocked in `read()` on an idle socket keeps the run open. Closing the socket, or async I/O, would end it.
+- **Warnings name their stream** (`stream 0, line 4: rejected: …`) and are not in line order. A reader reports a skipped row at once, and a worker reports a rejection when it processes that row's batch.
+
+### Measured
+
+6 million rows (163 MB): 85% deposits, 10% withdrawals, 5% disputes and resolves, over 65,535 clients. Release build on an Apple M4 Pro with 12 cores, 256 partitions and 12 workers, 5 runs each. Every run printed the same accounts.
+
+| Run | Time | Peak memory |
+|---|---|---|
+| `run` | 2.6–2.9 s | about 300 MB |
+| `run_concurrent`, one stream | 1.35–1.36 s | about 300 MB |
+| `run_concurrent`, the same rows in four streams split by client | 0.36–0.39 s | about 300 MB |
+
+- **With one stream, the reader is the limit.** Two workers are as fast as twelve.
+- **The binary keeps `run`.** On small files, threads only add start-up time (1.5 ms against 2.0 ms on the spec's example). With `run_concurrent`, warnings would lose their line order, and an invalid header would stop its stream instead of failing the run (rule 11).
+- **A map per client costs `run` time.** Keeping each client's transactions in its own `ClientBook` made `run` about 25% slower (1.9 s to 2.6 s) and cut its memory by a quarter (410 MB to 310 MB). `run_concurrent` kept its time. It stays, because the client is the unit every rule applies to.
+  *Rejected:* a `ClientBook` that only borrows from two maps shared by all clients. It keeps the speed, but the client's data is no longer its own.
+
+### A long-running server (not built)
+
+`run_concurrent` runs to completion: it returns once every stream has ended. A server that keeps streams open would reuse the routers and workers as they are:
+- **Start, connect, shut down.** Start the workers once, give each new connection a router over the workers' channels, and on shutdown close the channels and collect each worker's processors.
+- **Thousands of connections need async readers.** A thread per stream does not scale that far. Readers would become async tasks, and workers would stay threads. The CSV reader is synchronous, so this needs an async line reader or a bridge to threads.
+- **A live stream sends its partial batches before it waits.** A batch is sent when it is full or when its stream ends, which is enough when the run ends. A live stream would send its partial batches right before a read that could block, so a quiet client's rows never wait for more traffic.
+  *Rejected:* a flush timer (an idle reader never checks it); smaller batches (the 5× cost above).
+- **Balances can be read while running,** with a "read accounts" job sent to every worker, answered in channel order.
+- **Partitions can move between workers.** Stop routing to the partition, let its worker drain it, send its `TransactionProcessor` to the new worker, and resume. A client's order survives, because its rows were drained first.
+- **State is saved per partition:** a snapshot of its processor plus a log of accepted commands. For unbounded growth, the transaction map moves to disk (see Efficiency).
+- **One busy partition delays its worker's other partitions,** and a router waiting on one full channel stops feeding all workers. That is acceptable while a command takes well under a microsecond, and one client's rows cannot be split anyway.
 
 ## Safety and Errors
 
