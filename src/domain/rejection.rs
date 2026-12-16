@@ -1,4 +1,4 @@
-//! Why the ledger refused a command; a refused command changes nothing.
+//! Why the bank refused a command; a refused command changes nothing.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Rejection {

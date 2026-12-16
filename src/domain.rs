@@ -3,8 +3,8 @@
 pub mod account;
 pub mod amount;
 pub mod balance;
+pub mod bank;
 pub mod command;
 pub mod deposit;
 pub mod id;
-pub mod ledger;
 pub mod rejection;

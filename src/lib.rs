@@ -5,7 +5,7 @@ mod io;
 
 use std::io::{Read, Write};
 
-use crate::domain::ledger::Ledger;
+use crate::domain::bank::Bank;
 use crate::io::input::{InputError, Row};
 
 /// Why the run stopped: the input could not be read, or the output or a warning could not be written (README rule 11).
@@ -19,19 +19,19 @@ pub enum RunError {
 
 /// Applies every row and writes the accounts at the end; each skipped or rejected row is one warning line.
 pub fn run(input: impl Read, output: impl Write, mut warnings: impl Write) -> Result<(), RunError> {
-    let mut ledger = Ledger::default();
+    let mut bank = Bank::default();
     for row in io::input::read(input)? {
         let Row { line, command } = row?;
         match command {
             Err(error) => writeln!(warnings, "line {line}: skipped: {error}")?,
             Ok(command) => {
-                if let Err(rejection) = ledger.apply(command) {
+                if let Err(rejection) = bank.apply(command) {
                     writeln!(warnings, "line {line}: rejected: {rejection}")?;
                 }
             }
         }
     }
-    io::output::write(ledger.accounts(), output)?;
+    io::output::write(bank.accounts(), output)?;
     warnings.flush()?;
     Ok(())
 }

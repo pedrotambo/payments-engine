@@ -51,8 +51,8 @@ The input file is the only argument. Account states go to stdout; warnings and e
 
 ### Ordering and concurrency
 
-12. **Each client's rows are applied in the order they arrive.** The input only guarantees order within a single file. If the engine served many concurrent streams sharing one ledger, the order rows arrive in would be the truth. Real-time order across streams would have to be guaranteed upstream, for example by routing each client's rows through one stream.
-    *Rejected:* treating each stream as its own ledger. A client's deposits and disputes may come from different sources.
+12. **Each client's rows are applied in the order they arrive.** The input only guarantees order within a single file. If the engine served many concurrent streams sharing one bank, the order rows arrive in would be the truth. Real-time order across streams would have to be guaranteed upstream, for example by routing each client's rows through one stream.
+    *Rejected:* treating each stream as its own bank. A client's deposits and disputes may come from different sources.
 
 ### Output
 
@@ -69,9 +69,9 @@ The input file is the only argument. Account states go to stdout; warnings and e
 - **Rows are parsed once, at the edge,** into a `Command`: the client, the tx ID, and an `Action`: a deposit or a withdrawal with its amount, a dispute of an earlier deposit, or a `Settlement` of it (`Resolve` or `Chargeback`). Only deposits and withdrawals carry an amount, so a deposit without one, or a dispute with one, cannot be represented past the parser.
 - **Whitespace is trimmed once, by the CSV reader** (`csv::Trim::All`), so `deposit, 1, 1, 1.0` parses. `Amount` itself rejects surrounding spaces, so trimming happens in exactly one place.
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
-  - A deposit, dispute or settlement returns the new account together with the deposit's new state, so the ledger stores both or neither.
+  - A deposit, dispute or settlement returns the new account together with the deposit's new state, so the bank stores both or neither.
   - An account disputes and settles only deposits that carry its own client (rule 4).
-- **`Ledger` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain sees only an `AccountState`, a copy of an account's fields, so it can read balances but not change them.
+- **`Bank` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain sees only an `AccountState`, a copy of an account's fields, so it can read balances but not change them.
 - **One global map from tx ID to a stored transaction.**
   - A deposit entry keeps its client, amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
   - A withdrawal entry keeps nothing else. It is stored only so its ID counts as used.
@@ -94,13 +94,13 @@ Most bugs are ruled out by the types before any test runs:
 - **`ClientId` and `TxId` are distinct types,** so a client cannot be passed where a transaction ID is expected.
 - **A command's shape matches its kind.** Only deposits and withdrawals carry an amount, so a dispute with an amount, or a deposit without one, cannot exist past the parser.
 - **A deposit's state is private.** It moves only through its own `dispute` and `settle`, which refuse any step outside `Undisputed -> Disputed -> Resolved | ChargedBack`, so no code can set a final state back or skip a step.
-- **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute or settlement returns the new account and the deposit's new state together, so the ledger stores both or neither.
+- **Only `Account`'s methods change balances,** and each keeps `total = available + held`. A deposit, dispute or settlement returns the new account and the deposit's new state together, so the bank stores both or neither.
 - **Code outside the domain gets a copy,** an `AccountState`, so it can read balances but not change them. Only `run` and its error type are public.
 
 ### Tests
 
-- **Each rule has unit tests in the module that owns it.** Ledger tests check the balances after every rejection (rule 8).
-- **Property tests** (`proptest`) run random command sequences over a few clients and IDs, weighted so locked accounts, settlements and overflows actually happen. After every command, `total = available + held`, and a rejected command leaves the ledger equal to its copy from before. Others check that every balance prints with exactly four decimals, that a positive balance parses back to the same amount, and that subtracting an added amount restores a balance.
+- **Each rule has unit tests in the module that owns it.** Bank tests check the balances after every rejection (rule 8).
+- **Property tests** (`proptest`) run random command sequences over a few clients and IDs, weighted so locked accounts, settlements and overflows actually happen. After every command, `total = available + held`, and a rejected command leaves the bank equal to its copy from before. Others check that every balance prints with exactly four decimals, that a positive balance parses back to the same amount, and that subtracting an added amount restores a balance.
 - **Sample data runs through the real binary.** Each folder in `tests/fixtures/` holds an input, its expected accounts and its expected warnings, and `tests/cli.rs` runs the built binary on every folder, as the grader does. The first case is the spec's example.
 - **Built test-first (TDD).** Each test was written before its code and seen failing for the expected reason, first against a stub that did nothing, then against bugs planted one at a time, to confirm it catches them.
 
@@ -133,7 +133,7 @@ Every problem is one of three kinds, each with its own error type:
 | Kind | Example | Result |
 |---|---|---|
 | Malformed row (rule 10) | unknown type, bad amount | skipped; a warning; processing continues |
-| Rejected row (rule 8) | insufficient funds, locked account | ledger unchanged; a warning; processing continues |
+| Rejected row (rule 8) | insufficient funds, locked account | bank unchanged; a warning; processing continues |
 | Fatal (rule 11) | invalid header, unreadable file, failed write | non-zero exit; one message on stderr |
 
 - Warnings name the line, such as `line 4: rejected: insufficient available funds`, and go to stderr, so stdout carries only the account CSV.

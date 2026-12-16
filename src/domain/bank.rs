@@ -16,12 +16,12 @@ enum Transaction {
 }
 
 #[derive(Debug, Default)]
-pub struct Ledger {
+pub struct Bank {
     accounts: HashMap<ClientId, Account>,
     transactions: HashMap<TxId, Transaction>,
 }
 
-impl Ledger {
+impl Bank {
     pub fn apply(&mut self, command: Command) -> Result<(), Rejection> {
         let Command {
             client_id,
@@ -143,9 +143,8 @@ mod tests {
         }
     }
 
-    fn state(ledger: &Ledger, client_id: u16) -> Option<(String, String, String, bool)> {
-        ledger
-            .accounts()
+    fn state(bank: &Bank, client_id: u16) -> Option<(String, String, String, bool)> {
+        bank.accounts()
             .find(|account| account.client_id == ClientId(client_id))
             .map(|account| {
                 (
@@ -168,356 +167,347 @@ mod tests {
 
     #[test]
     fn a_deposit_creates_the_account_and_credits_available_and_total() {
-        let mut ledger = Ledger::default();
-        assert_eq!(ledger.apply(deposit(1, 1, "1.5")), Ok(()));
+        let mut bank = Bank::default();
+        assert_eq!(bank.apply(deposit(1, 1, "1.5")), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("1.5000", "0.0000", "1.5000", false)
         );
     }
 
     #[test]
     fn deposits_accumulate_per_client() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "1.5")).unwrap();
-        ledger.apply(deposit(2, 2, "2")).unwrap();
-        ledger.apply(deposit(1, 3, "0.0001")).unwrap();
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "1.5")).unwrap();
+        bank.apply(deposit(2, 2, "2")).unwrap();
+        bank.apply(deposit(1, 3, "0.0001")).unwrap();
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("1.5001", "0.0000", "1.5001", false)
         );
         assert_eq!(
-            state(&ledger, 2),
+            state(&bank, 2),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
 
     #[test]
     fn a_withdrawal_beyond_available_funds_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "3")).unwrap();
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "3")).unwrap();
         assert_eq!(
-            ledger.apply(withdrawal(1, 2, "3.0001")),
+            bank.apply(withdrawal(1, 2, "3.0001")),
             Err(Rejection::InsufficientFunds)
         );
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", false)
         );
     }
 
     #[test]
     fn a_rejected_withdrawal_does_not_create_the_account() {
-        let mut ledger = Ledger::default();
+        let mut bank = Bank::default();
         assert_eq!(
-            ledger.apply(withdrawal(1, 1, "1")),
+            bank.apply(withdrawal(1, 1, "1")),
             Err(Rejection::InsufficientFunds)
         );
-        assert_eq!(state(&ledger, 1), None);
+        assert_eq!(state(&bank, 1), None);
     }
 
     #[test]
     fn a_repeated_id_for_the_same_client_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "2")).unwrap();
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "2")).unwrap();
+        assert_eq!(bank.apply(deposit(1, 1, "2")), Err(Rejection::DuplicateTx));
         assert_eq!(
-            ledger.apply(deposit(1, 1, "2")),
-            Err(Rejection::DuplicateTx)
-        );
-        assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
 
     #[test]
     fn a_repeated_id_for_another_client_is_rejected_and_creates_no_account() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "2")).unwrap();
-        assert_eq!(
-            ledger.apply(deposit(2, 1, "5")),
-            Err(Rejection::DuplicateTx)
-        );
-        assert_eq!(state(&ledger, 2), None);
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "2")).unwrap();
+        assert_eq!(bank.apply(deposit(2, 1, "5")), Err(Rejection::DuplicateTx));
+        assert_eq!(state(&bank, 2), None);
     }
 
     #[test]
     fn a_withdrawal_reusing_a_deposit_id_is_rejected() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "2")).unwrap();
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "2")).unwrap();
         assert_eq!(
-            ledger.apply(withdrawal(1, 1, "1")),
+            bank.apply(withdrawal(1, 1, "1")),
             Err(Rejection::DuplicateTx)
         );
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
 
     #[test]
     fn a_rejected_transaction_does_not_claim_its_id() {
-        let mut ledger = Ledger::default();
+        let mut bank = Bank::default();
         assert_eq!(
-            ledger.apply(withdrawal(1, 1, "1")),
+            bank.apply(withdrawal(1, 1, "1")),
             Err(Rejection::InsufficientFunds)
         );
-        assert_eq!(ledger.apply(deposit(1, 1, "2")), Ok(()));
+        assert_eq!(bank.apply(deposit(1, 1, "2")), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("2.0000", "0.0000", "2.0000", false)
         );
     }
 
     #[test]
     fn a_dispute_holds_the_deposited_amount() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(deposit(1, 2, "3")).unwrap();
-        assert_eq!(ledger.apply(dispute(1, 1)), Ok(()));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(deposit(1, 2, "3")).unwrap();
+        assert_eq!(bank.apply(dispute(1, 1)), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("3.0000", "5.0000", "8.0000", false)
         );
     }
 
     #[test]
     fn a_dispute_after_a_withdrawal_leaves_available_negative() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "10")).unwrap();
-        ledger.apply(withdrawal(1, 2, "10")).unwrap();
-        assert_eq!(ledger.apply(dispute(1, 1)), Ok(()));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "10")).unwrap();
+        bank.apply(withdrawal(1, 2, "10")).unwrap();
+        assert_eq!(bank.apply(dispute(1, 1)), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("-10.0000", "10.0000", "0.0000", false)
         );
     }
 
     #[test]
     fn a_dispute_on_an_unknown_transaction_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(ledger.apply(dispute(1, 2)), Err(Rejection::UnknownTx));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.apply(dispute(1, 2)), Err(Rejection::UnknownTx));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
 
     #[test]
     fn a_dispute_on_a_withdrawal_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(withdrawal(1, 2, "2")).unwrap();
-        assert_eq!(ledger.apply(dispute(1, 2)), Err(Rejection::NotADeposit));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(withdrawal(1, 2, "2")).unwrap();
+        assert_eq!(bank.apply(dispute(1, 2)), Err(Rejection::NotADeposit));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", false)
         );
     }
 
     #[test]
     fn a_dispute_from_another_client_is_rejected_and_creates_no_account() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(ledger.apply(dispute(2, 1)), Err(Rejection::ClientMismatch));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.apply(dispute(2, 1)), Err(Rejection::ClientMismatch));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
-        assert_eq!(state(&ledger, 2), None);
+        assert_eq!(state(&bank, 2), None);
     }
 
     #[test]
     fn a_second_dispute_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        assert_eq!(ledger.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        assert_eq!(bank.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
     }
 
     #[test]
     fn a_resolve_releases_the_held_funds() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(deposit(1, 2, "3")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        assert_eq!(ledger.apply(resolve(1, 1)), Ok(()));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(deposit(1, 2, "3")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        assert_eq!(bank.apply(resolve(1, 1)), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("8.0000", "0.0000", "8.0000", false)
         );
     }
 
     #[test]
     fn a_resolve_without_a_dispute_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(ledger.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
 
     #[test]
     fn a_second_resolve_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        ledger.apply(resolve(1, 1)).unwrap();
-        assert_eq!(ledger.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        bank.apply(resolve(1, 1)).unwrap();
+        assert_eq!(bank.apply(resolve(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
 
     #[test]
     fn a_resolved_deposit_cannot_be_disputed_again() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        ledger.apply(resolve(1, 1)).unwrap();
-        assert_eq!(ledger.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        bank.apply(resolve(1, 1)).unwrap();
+        assert_eq!(bank.apply(dispute(1, 1)), Err(Rejection::AlreadyDisputed));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
 
     #[test]
     fn a_resolve_from_another_client_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        assert_eq!(ledger.apply(resolve(2, 1)), Err(Rejection::ClientMismatch));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        assert_eq!(bank.apply(resolve(2, 1)), Err(Rejection::ClientMismatch));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
-        assert_eq!(state(&ledger, 2), None);
+        assert_eq!(state(&bank, 2), None);
     }
 
     #[test]
     fn a_chargeback_removes_the_held_funds_and_locks_the_account() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(deposit(1, 2, "3")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        assert_eq!(ledger.apply(chargeback(1, 1)), Ok(()));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(deposit(1, 2, "3")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        assert_eq!(bank.apply(chargeback(1, 1)), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", true)
         );
     }
 
     #[test]
     fn a_chargeback_after_a_withdrawal_leaves_the_client_owing_funds() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "10")).unwrap();
-        ledger.apply(withdrawal(1, 2, "10")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        assert_eq!(ledger.apply(chargeback(1, 1)), Ok(()));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "10")).unwrap();
+        bank.apply(withdrawal(1, 2, "10")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        assert_eq!(bank.apply(chargeback(1, 1)), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("-10.0000", "0.0000", "-10.0000", true)
         );
     }
 
     #[test]
     fn a_chargeback_without_a_dispute_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        assert_eq!(ledger.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        assert_eq!(bank.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
         );
     }
 
     #[test]
     fn a_chargeback_from_another_client_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        assert_eq!(bank.apply(chargeback(2, 1)), Err(Rejection::ClientMismatch));
         assert_eq!(
-            ledger.apply(chargeback(2, 1)),
-            Err(Rejection::ClientMismatch)
-        );
-        assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
         );
-        assert_eq!(state(&ledger, 2), None);
+        assert_eq!(state(&bank, 2), None);
     }
 
     #[test]
     fn a_second_chargeback_is_rejected_and_changes_nothing() {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(deposit(1, 2, "3")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        ledger.apply(chargeback(1, 1)).unwrap();
-        assert_eq!(ledger.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(deposit(1, 2, "3")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        bank.apply(chargeback(1, 1)).unwrap();
+        assert_eq!(bank.apply(chargeback(1, 1)), Err(Rejection::NotDisputed));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("3.0000", "0.0000", "3.0000", true)
         );
     }
 
-    fn charged_back_ledger() -> Ledger {
-        let mut ledger = Ledger::default();
-        ledger.apply(deposit(1, 1, "5")).unwrap();
-        ledger.apply(deposit(1, 2, "3")).unwrap();
-        ledger.apply(deposit(1, 3, "4")).unwrap();
-        ledger.apply(dispute(1, 1)).unwrap();
-        ledger.apply(dispute(1, 2)).unwrap();
-        ledger.apply(chargeback(1, 1)).unwrap();
-        ledger
+    fn charged_back_bank() -> Bank {
+        let mut bank = Bank::default();
+        bank.apply(deposit(1, 1, "5")).unwrap();
+        bank.apply(deposit(1, 2, "3")).unwrap();
+        bank.apply(deposit(1, 3, "4")).unwrap();
+        bank.apply(dispute(1, 1)).unwrap();
+        bank.apply(dispute(1, 2)).unwrap();
+        bank.apply(chargeback(1, 1)).unwrap();
+        bank
     }
 
     #[test]
     fn a_locked_account_rejects_deposits_and_changes_nothing() {
-        let mut ledger = charged_back_ledger();
-        assert_eq!(ledger.apply(deposit(1, 4, "1")), Err(Rejection::Locked));
+        let mut bank = charged_back_bank();
+        assert_eq!(bank.apply(deposit(1, 4, "1")), Err(Rejection::Locked));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("4.0000", "3.0000", "7.0000", true)
         );
     }
 
     #[test]
     fn a_locked_account_rejects_withdrawals_and_changes_nothing() {
-        let mut ledger = charged_back_ledger();
-        assert_eq!(ledger.apply(withdrawal(1, 4, "1")), Err(Rejection::Locked));
+        let mut bank = charged_back_bank();
+        assert_eq!(bank.apply(withdrawal(1, 4, "1")), Err(Rejection::Locked));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("4.0000", "3.0000", "7.0000", true)
         );
     }
 
     #[test]
     fn a_locked_account_still_resolves_disputes_on_earlier_deposits() {
-        let mut ledger = charged_back_ledger();
-        assert_eq!(ledger.apply(resolve(1, 2)), Ok(()));
+        let mut bank = charged_back_bank();
+        assert_eq!(bank.apply(resolve(1, 2)), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("7.0000", "0.0000", "7.0000", true)
         );
     }
 
     #[test]
     fn a_locked_account_still_disputes_and_charges_back_earlier_deposits() {
-        let mut ledger = charged_back_ledger();
-        assert_eq!(ledger.apply(dispute(1, 3)), Ok(()));
-        assert_eq!(ledger.apply(chargeback(1, 2)), Ok(()));
+        let mut bank = charged_back_bank();
+        assert_eq!(bank.apply(dispute(1, 3)), Ok(()));
+        assert_eq!(bank.apply(chargeback(1, 2)), Ok(()));
         assert_eq!(
-            state(&ledger, 1),
+            state(&bank, 1),
             expected("0.0000", "4.0000", "4.0000", true)
         );
     }
@@ -548,12 +538,12 @@ mod tests {
     }
 
     fn run(commands: &[Command]) -> (Vec<Result<(), Rejection>>, Vec<AccountState>) {
-        let mut ledger = Ledger::default();
+        let mut bank = Bank::default();
         let results = commands
             .iter()
-            .map(|command| ledger.apply(*command))
+            .map(|command| bank.apply(*command))
             .collect();
-        let mut accounts: Vec<_> = ledger.accounts().collect();
+        let mut accounts: Vec<_> = bank.accounts().collect();
         accounts.sort_by_key(|account| account.client_id);
         (results, accounts)
     }
@@ -566,10 +556,10 @@ mod tests {
     proptest! {
         #[test]
         fn every_account_keeps_total_equal_to_available_plus_held(commands in vec(command(), 1..=50)) {
-            let mut ledger = Ledger::default();
+            let mut bank = Bank::default();
             for command in commands {
-                let _ = ledger.apply(command);
-                for account in ledger.accounts() {
+                let _ = bank.apply(command);
+                for account in bank.accounts() {
                     let sum = units(account.available).checked_add(units(account.held));
                     prop_assert_eq!(sum, Some(units(account.total)));
                 }

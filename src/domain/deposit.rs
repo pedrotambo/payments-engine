@@ -1,4 +1,4 @@
-//! A deposit the ledger accepted, and where it stands in its dispute lifecycle (README rule 5).
+//! A deposit the bank accepted, and where it stands in its dispute lifecycle (README rule 5).
 
 use crate::domain::amount::Amount;
 use crate::domain::id::ClientId;
