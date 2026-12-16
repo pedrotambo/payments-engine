@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
+use std::mem;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -13,8 +14,11 @@ use crate::domain::rejection::Rejection;
 use crate::domain::transaction_processor::TransactionProcessor;
 use crate::io::input::{self, InputError, Row, RowError};
 
-/// How many messages a job or warning channel holds before its sender waits.
+/// How many warnings, or jobs counted across batches, a channel holds before its sender waits.
 pub const CHANNEL_CAPACITY: usize = 1024;
+
+/// How many jobs a router gathers for one worker before sending them, so a send wakes the worker once per batch.
+pub const BATCH_SIZE: usize = 256;
 
 /// One of the fixed partitions; a partition holds one TransactionProcessor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,38 +92,63 @@ impl fmt::Display for Warning {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkerStopped;
 
-/// Sends each command to the worker that owns its client's partition.
-#[derive(Debug, Clone)]
+/// Sends each command to the worker that owns its client's partition, in batches.
+#[derive(Debug)]
 pub struct Router {
     partitioning: Partitioning,
-    senders: Vec<SyncSender<Job>>,
+    senders: Vec<SyncSender<Vec<Job>>>,
+    batches: Vec<Vec<Job>>,
 }
 
 impl Router {
     /// Makes one bounded job channel per worker and returns the receivers in worker order.
-    pub fn new(partitioning: Partitioning) -> (Self, Vec<Receiver<Job>>) {
+    pub fn new(partitioning: Partitioning) -> (Self, Vec<Receiver<Vec<Job>>>) {
         let (senders, receivers) = (0..partitioning.worker_count.get())
-            .map(|_| sync_channel(CHANNEL_CAPACITY))
+            .map(|_| sync_channel(CHANNEL_CAPACITY / BATCH_SIZE))
             .unzip();
-        (
-            Self {
-                partitioning,
-                senders,
-            },
-            receivers,
-        )
+        (Self::with_senders(partitioning, senders), receivers)
     }
 
-    pub fn route(&self, origin: Origin, command: Command) -> Result<(), WorkerStopped> {
+    /// Another router to the same workers, with its own empty batches.
+    pub fn for_another_stream(&self) -> Self {
+        Self::with_senders(self.partitioning, self.senders.clone())
+    }
+
+    fn with_senders(partitioning: Partitioning, senders: Vec<SyncSender<Vec<Job>>>) -> Self {
+        Self {
+            partitioning,
+            batches: vec![Vec::new(); senders.len()],
+            senders,
+        }
+    }
+
+    /// Adds the command to its worker's batch and sends the batch once it holds BATCH_SIZE jobs.
+    pub fn route(&mut self, origin: Origin, command: Command) -> Result<(), WorkerStopped> {
         let partition_id = self.partitioning.partition_of(command.client_id);
         let worker = self.partitioning.worker_of(partition_id);
-        let sender = self.senders.get(worker).ok_or(WorkerStopped)?;
-        let job = Job {
+        let (Some(sender), Some(batch)) = (self.senders.get(worker), self.batches.get_mut(worker))
+        else {
+            return Err(WorkerStopped);
+        };
+        batch.push(Job {
             origin,
             partition_id,
             command,
-        };
-        sender.send(job).map_err(|_| WorkerStopped)
+        });
+        if batch.len() < BATCH_SIZE {
+            return Ok(());
+        }
+        sender.send(mem::take(batch)).map_err(|_| WorkerStopped)
+    }
+
+    /// Sends every worker's unfinished batch; a stream calls it once it has no more rows.
+    pub fn flush(&mut self) -> Result<(), WorkerStopped> {
+        for (sender, batch) in self.senders.iter().zip(&mut self.batches) {
+            if !batch.is_empty() {
+                sender.send(mem::take(batch)).map_err(|_| WorkerStopped)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -127,11 +156,13 @@ impl Router {
 pub fn read_stream(
     stream: usize,
     input: impl Read,
-    router: Router,
+    mut router: Router,
     warnings: SyncSender<Warning>,
     run_failed: &AtomicBool,
 ) {
-    if let Err(error) = route_rows(stream, input, &router, &warnings, run_failed) {
+    let routed = route_rows(stream, input, &mut router, &warnings, run_failed);
+    let _ = router.flush();
+    if let Err(error) = routed {
         let _ = warnings.send(Warning::Stopped { stream, error });
     }
 }
@@ -139,7 +170,7 @@ pub fn read_stream(
 fn route_rows(
     stream: usize,
     input: impl Read,
-    router: &Router,
+    router: &mut Router,
     warnings: &SyncSender<Warning>,
     run_failed: &AtomicBool,
 ) -> Result<(), InputError> {
@@ -161,9 +192,12 @@ fn route_rows(
 }
 
 /// Processes jobs into each partition's TransactionProcessor until the job channel closes or the warning receiver is gone.
-pub fn work(jobs: Receiver<Job>, warnings: SyncSender<Warning>) -> Vec<TransactionProcessor> {
+pub fn work(
+    batches: Receiver<Vec<Job>>,
+    warnings: SyncSender<Warning>,
+) -> Vec<TransactionProcessor> {
     let mut processors: HashMap<PartitionId, TransactionProcessor> = HashMap::new();
-    for job in jobs {
+    for job in batches.into_iter().flatten() {
         let Err(rejection) = processors
             .entry(job.partition_id)
             .or_default()
@@ -299,12 +333,12 @@ mod tests {
     }
 
     fn work_on(jobs: Vec<Job>, warnings: SyncSender<Warning>) -> Vec<TransactionProcessor> {
-        let (job_sender, job_receiver) = sync_channel(jobs.len());
-        for job in jobs {
-            job_sender.send(job).unwrap();
+        let (batch_sender, batch_receiver) = sync_channel(jobs.len());
+        for batch in jobs.chunks(2) {
+            batch_sender.send(batch.to_vec()).unwrap();
         }
-        drop(job_sender);
-        work(job_receiver, warnings)
+        drop(batch_sender);
+        work(batch_receiver, warnings)
     }
 
     fn work_through(jobs: Vec<Job>) -> (Vec<TransactionProcessor>, Vec<Warning>) {
@@ -425,36 +459,103 @@ mod tests {
             warning_sender,
             &AtomicBool::new(false),
         );
-        let jobs = job_receivers.iter().flat_map(Receiver::try_iter).collect();
+        let jobs = job_receivers
+            .iter()
+            .flat_map(Receiver::try_iter)
+            .flatten()
+            .collect();
         (jobs, lines(warning_receiver.iter().collect()))
+    }
+
+    fn route_lines(router: &mut Router, lines: std::ops::Range<u64>, client_id: u16) {
+        for line in lines {
+            let origin = Origin { stream: 0, line };
+            router.route(origin, deposit(client_id, 1, "1.0")).unwrap();
+        }
+    }
+
+    fn batch_lines(receiver: &Receiver<Vec<Job>>) -> Vec<Vec<u64>> {
+        receiver
+            .try_iter()
+            .map(|batch| batch.iter().map(|job| job.origin.line).collect())
+            .collect()
     }
 
     #[test]
     fn the_router_sends_a_command_to_the_worker_that_owns_its_partition() {
-        let (router, job_receivers) = Router::new(partitioning(4, 2));
+        let (mut router, job_receivers) = Router::new(partitioning(4, 2));
         let origin = Origin { stream: 1, line: 2 };
 
         router.route(origin, deposit(5, 1, "1.0")).unwrap();
+        router.flush().unwrap();
 
         assert_eq!(job_receivers[0].try_iter().count(), 0);
         assert_eq!(
             job_receivers[1].try_iter().collect::<Vec<_>>(),
-            vec![Job {
+            vec![vec![Job {
                 origin,
                 partition_id: PartitionId(1),
                 command: deposit(5, 1, "1.0"),
-            }]
+            }]]
         );
     }
 
     #[test]
-    fn the_router_reports_a_stopped_worker() {
-        let (router, job_receivers) = Router::new(partitioning(1, 1));
+    fn the_router_holds_a_workers_jobs_until_its_batch_is_full() {
+        let (mut router, job_receivers) = Router::new(partitioning(1, 1));
+        let batch_size = BATCH_SIZE as u64;
+
+        route_lines(&mut router, 0..batch_size - 1, 1);
+        assert_eq!(batch_lines(&job_receivers[0]), Vec::<Vec<u64>>::new());
+
+        route_lines(&mut router, batch_size - 1..batch_size + 1, 1);
+        assert_eq!(
+            batch_lines(&job_receivers[0]),
+            vec![(0..batch_size).collect::<Vec<_>>()]
+        );
+    }
+
+    #[test]
+    fn flushing_sends_each_workers_unfinished_batch_and_nothing_to_idle_workers() {
+        let (mut router, job_receivers) = Router::new(partitioning(3, 3));
+
+        route_lines(&mut router, 0..2, 1);
+        route_lines(&mut router, 2..3, 2);
+        router.flush().unwrap();
+
+        assert_eq!(batch_lines(&job_receivers[0]), Vec::<Vec<u64>>::new());
+        assert_eq!(batch_lines(&job_receivers[1]), vec![vec![0, 1]]);
+        assert_eq!(batch_lines(&job_receivers[2]), vec![vec![2]]);
+    }
+
+    #[test]
+    fn a_router_for_another_stream_starts_with_empty_batches() {
+        let (mut router, job_receivers) = Router::new(partitioning(1, 1));
+        route_lines(&mut router, 0..1, 1);
+
+        let mut other = router.for_another_stream();
+        route_lines(&mut other, 1..2, 1);
+        other.flush().unwrap();
+
+        assert_eq!(batch_lines(&job_receivers[0]), vec![vec![1]]);
+    }
+
+    #[test]
+    fn the_router_reports_a_stopped_worker_when_it_sends() {
+        let (mut router, job_receivers) = Router::new(partitioning(1, 1));
         drop(job_receivers);
+        let mut routed = Vec::new();
 
-        let routed = router.route(Origin { stream: 0, line: 2 }, deposit(1, 1, "1.0"));
+        for line in 0..BATCH_SIZE as u64 {
+            routed.push(router.route(Origin { stream: 0, line }, deposit(1, 1, "1.0")));
+        }
 
-        assert_eq!(routed, Err(WorkerStopped));
+        assert!(routed[..BATCH_SIZE - 1].iter().all(Result::is_ok));
+        assert_eq!(routed[BATCH_SIZE - 1], Err(WorkerStopped));
+        router
+            .route(Origin { stream: 0, line: 0 }, deposit(1, 1, "1.0"))
+            .unwrap();
+        assert_eq!(router.flush(), Err(WorkerStopped));
     }
 
     #[test]
@@ -513,11 +614,14 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_stops_once_its_worker_has_stopped() {
+    fn a_stream_stops_once_a_full_batch_finds_its_worker_stopped() {
         let (router, job_receivers) = Router::new(partitioning(1, 1));
         drop(job_receivers);
         let (warning_sender, warning_receiver) = sync_channel(CHANNEL_CAPACITY);
-        let input = "type,client,tx,amount\ndeposit,1,1,1.0\nbogus,1,2,1.0\n";
+        let one_batch: String = (0..BATCH_SIZE)
+            .map(|tx_id| format!("deposit,1,{tx_id},1.0\n"))
+            .collect();
+        let input = format!("type,client,tx,amount\n{one_batch}bogus,1,2,1.0\n");
 
         read_stream(
             0,

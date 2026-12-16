@@ -66,7 +66,7 @@ pub fn run_concurrent<R: Read + Send>(
             .into_iter()
             .enumerate()
             .map(|(stream, input)| {
-                let (router, warnings) = (router.clone(), warning_sender.clone());
+                let (router, warnings) = (router.for_another_stream(), warning_sender.clone());
                 let run_failed = &run_failed;
                 scope
                     .spawn(move || engine::read_stream(stream, input, router, warnings, run_failed))
