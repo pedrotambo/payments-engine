@@ -22,7 +22,8 @@ fn main() -> ExitCode {
         }
     };
     let output = BufWriter::new(io::stdout().lock());
-    match payments_engine::run(file, output, io::stderr().lock()) {
+    let warnings = BufWriter::new(io::stderr().lock());
+    match payments_engine::run(file, output, warnings) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(format_args!("error: {error}")),
     }
