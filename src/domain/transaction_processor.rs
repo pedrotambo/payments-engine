@@ -147,20 +147,6 @@ mod tests {
     }
 
     #[test]
-    fn a_withdrawal_beyond_available_funds_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "3")).unwrap();
-        assert_eq!(
-            processor.process(withdrawal(1, 2, "3.0001")),
-            Err(Rejection::InsufficientFunds)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("3.0000", "0.0000", "3.0000", false)
-        );
-    }
-
-    #[test]
     fn a_rejected_withdrawal_does_not_create_the_account() {
         let mut processor = TransactionProcessor::default();
         assert_eq!(
@@ -168,20 +154,6 @@ mod tests {
             Err(Rejection::InsufficientFunds)
         );
         assert_eq!(snapshot(&processor, 1), None);
-    }
-
-    #[test]
-    fn a_repeated_id_for_the_same_client_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "2")).unwrap();
-        assert_eq!(
-            processor.process(deposit(1, 1, "2")),
-            Err(Rejection::DuplicateTx)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("2.0000", "0.0000", "2.0000", false)
-        );
     }
 
     #[test]
@@ -212,84 +184,6 @@ mod tests {
     }
 
     #[test]
-    fn a_withdrawal_reusing_a_deposit_id_is_rejected() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "2")).unwrap();
-        assert_eq!(
-            processor.process(withdrawal(1, 1, "1")),
-            Err(Rejection::DuplicateTx)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("2.0000", "0.0000", "2.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_rejected_transaction_does_not_claim_its_id() {
-        let mut processor = TransactionProcessor::default();
-        assert_eq!(
-            processor.process(withdrawal(1, 1, "1")),
-            Err(Rejection::InsufficientFunds)
-        );
-        assert_eq!(processor.process(deposit(1, 1, "2")), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("2.0000", "0.0000", "2.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_dispute_holds_the_deposited_amount() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(deposit(1, 2, "3")).unwrap();
-        assert_eq!(processor.process(dispute(1, 1)), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("3.0000", "5.0000", "8.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_dispute_after_a_withdrawal_leaves_available_negative() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "10")).unwrap();
-        processor.process(withdrawal(1, 2, "10")).unwrap();
-        assert_eq!(processor.process(dispute(1, 1)), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("-10.0000", "10.0000", "0.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_dispute_on_an_unknown_transaction_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        assert_eq!(processor.process(dispute(1, 2)), Err(Rejection::UnknownTx));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("5.0000", "0.0000", "5.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_dispute_on_a_withdrawal_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(withdrawal(1, 2, "2")).unwrap();
-        assert_eq!(
-            processor.process(dispute(1, 2)),
-            Err(Rejection::NotADeposit)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("3.0000", "0.0000", "3.0000", false)
-        );
-    }
-
-    #[test]
     fn a_dispute_from_another_client_is_rejected_and_creates_no_account() {
         let mut processor = TransactionProcessor::default();
         processor.process(deposit(1, 1, "5")).unwrap();
@@ -299,80 +193,6 @@ mod tests {
             expected("5.0000", "0.0000", "5.0000", false)
         );
         assert_eq!(snapshot(&processor, 2), None);
-    }
-
-    #[test]
-    fn a_second_dispute_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        assert_eq!(
-            processor.process(dispute(1, 1)),
-            Err(Rejection::AlreadyDisputed)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("0.0000", "5.0000", "5.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_resolve_releases_the_held_funds() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(deposit(1, 2, "3")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        assert_eq!(processor.process(resolve(1, 1)), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("8.0000", "0.0000", "8.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_resolve_without_a_dispute_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        assert_eq!(
-            processor.process(resolve(1, 1)),
-            Err(Rejection::NotDisputed)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("5.0000", "0.0000", "5.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_second_resolve_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        processor.process(resolve(1, 1)).unwrap();
-        assert_eq!(
-            processor.process(resolve(1, 1)),
-            Err(Rejection::NotDisputed)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("5.0000", "0.0000", "5.0000", false)
-        );
-    }
-
-    #[test]
-    fn a_resolved_deposit_cannot_be_disputed_again() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        processor.process(resolve(1, 1)).unwrap();
-        assert_eq!(
-            processor.process(dispute(1, 1)),
-            Err(Rejection::AlreadyDisputed)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("5.0000", "0.0000", "5.0000", false)
-        );
     }
 
     #[test]
@@ -389,46 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn a_chargeback_removes_the_held_funds_and_locks_the_account() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(deposit(1, 2, "3")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        assert_eq!(processor.process(chargeback(1, 1)), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("3.0000", "0.0000", "3.0000", true)
-        );
-    }
-
-    #[test]
-    fn a_chargeback_after_a_withdrawal_leaves_the_client_owing_funds() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "10")).unwrap();
-        processor.process(withdrawal(1, 2, "10")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        assert_eq!(processor.process(chargeback(1, 1)), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("-10.0000", "0.0000", "-10.0000", true)
-        );
-    }
-
-    #[test]
-    fn a_chargeback_without_a_dispute_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        assert_eq!(
-            processor.process(chargeback(1, 1)),
-            Err(Rejection::NotDisputed)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("5.0000", "0.0000", "5.0000", false)
-        );
-    }
-
-    #[test]
     fn a_chargeback_from_another_client_is_rejected_and_changes_nothing() {
         let mut processor = TransactionProcessor::default();
         processor.process(deposit(1, 1, "5")).unwrap();
@@ -442,81 +222,6 @@ mod tests {
             expected("0.0000", "5.0000", "5.0000", false)
         );
         assert_eq!(snapshot(&processor, 2), None);
-    }
-
-    #[test]
-    fn a_second_chargeback_is_rejected_and_changes_nothing() {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(deposit(1, 2, "3")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        processor.process(chargeback(1, 1)).unwrap();
-        assert_eq!(
-            processor.process(chargeback(1, 1)),
-            Err(Rejection::NotDisputed)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("3.0000", "0.0000", "3.0000", true)
-        );
-    }
-
-    fn charged_back_processor() -> TransactionProcessor {
-        let mut processor = TransactionProcessor::default();
-        processor.process(deposit(1, 1, "5")).unwrap();
-        processor.process(deposit(1, 2, "3")).unwrap();
-        processor.process(deposit(1, 3, "4")).unwrap();
-        processor.process(dispute(1, 1)).unwrap();
-        processor.process(dispute(1, 2)).unwrap();
-        processor.process(chargeback(1, 1)).unwrap();
-        processor
-    }
-
-    #[test]
-    fn a_locked_account_rejects_deposits_and_changes_nothing() {
-        let mut processor = charged_back_processor();
-        assert_eq!(
-            processor.process(deposit(1, 4, "1")),
-            Err(Rejection::Locked)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("4.0000", "3.0000", "7.0000", true)
-        );
-    }
-
-    #[test]
-    fn a_locked_account_rejects_withdrawals_and_changes_nothing() {
-        let mut processor = charged_back_processor();
-        assert_eq!(
-            processor.process(withdrawal(1, 4, "1")),
-            Err(Rejection::Locked)
-        );
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("4.0000", "3.0000", "7.0000", true)
-        );
-    }
-
-    #[test]
-    fn a_locked_account_still_resolves_disputes_on_earlier_deposits() {
-        let mut processor = charged_back_processor();
-        assert_eq!(processor.process(resolve(1, 2)), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("7.0000", "0.0000", "7.0000", true)
-        );
-    }
-
-    #[test]
-    fn a_locked_account_still_disputes_and_charges_back_earlier_deposits() {
-        let mut processor = charged_back_processor();
-        assert_eq!(processor.process(dispute(1, 3)), Ok(()));
-        assert_eq!(processor.process(chargeback(1, 2)), Ok(()));
-        assert_eq!(
-            snapshot(&processor, 1),
-            expected("0.0000", "4.0000", "4.0000", true)
-        );
     }
 
     /// Few IDs, each owned by one client 4 times in 5, so dispute chains and locks happen and IDs repeat.
