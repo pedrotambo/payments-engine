@@ -12,7 +12,7 @@ use std::thread;
 
 pub use crate::engine::Partitioning;
 
-use crate::domain::bank::Bank;
+use crate::domain::transaction_processor::TransactionProcessor;
 use crate::engine::Router;
 use crate::io::input::{InputError, Row};
 
@@ -27,19 +27,19 @@ pub enum RunError {
 
 /// Applies every row and writes the accounts at the end; each skipped or rejected row is one warning line.
 pub fn run(input: impl Read, output: impl Write, mut warnings: impl Write) -> Result<(), RunError> {
-    let mut bank = Bank::default();
+    let mut processor = TransactionProcessor::default();
     for row in io::input::read(input)? {
         let Row { line, command } = row?;
         match command {
             Err(error) => writeln!(warnings, "line {line}: skipped: {error}")?,
             Ok(command) => {
-                if let Err(rejection) = bank.process(command) {
+                if let Err(rejection) = processor.process(command) {
                     writeln!(warnings, "line {line}: rejected: {rejection}")?;
                 }
             }
         }
     }
-    io::output::write(bank.accounts(), output)?;
+    io::output::write(processor.accounts(), output)?;
     warnings.flush()?;
     Ok(())
 }
@@ -83,12 +83,15 @@ pub fn run_concurrent<R: Read + Send>(
         for reader in readers {
             reader.join().unwrap_or_else(|panic| resume_unwind(panic));
         }
-        let mut banks = Vec::new();
+        let mut processors = Vec::new();
         for worker in workers {
-            banks.extend(worker.join().unwrap_or_else(|panic| resume_unwind(panic)));
+            processors.extend(worker.join().unwrap_or_else(|panic| resume_unwind(panic)));
         }
         written?;
-        io::output::write(banks.iter().flat_map(Bank::accounts), output)?;
+        io::output::write(
+            processors.iter().flat_map(TransactionProcessor::accounts),
+            output,
+        )?;
         warnings.flush()?;
         Ok(())
     })
