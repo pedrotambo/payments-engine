@@ -56,7 +56,7 @@ mod tests {
     use crate::domain::command::{Command, Kind};
     use crate::domain::id::{ClientId, TxId};
     use crate::engine::partitioning::{PartitionId, Partitioning};
-    use crate::engine::router::{BATCH_SIZE, Job};
+    use crate::engine::router::{BATCH_SIZE, Batch, Job, job_channels};
     use crate::engine::warning::WARNING_CHANNEL_CAPACITY;
 
     fn partitioning(partition_count: u16, worker_count: usize) -> Partitioning {
@@ -64,6 +64,11 @@ mod tests {
             partition_count: NonZeroU16::new(partition_count).unwrap(),
             worker_count: NonZeroUsize::new(worker_count).unwrap(),
         }
+    }
+
+    fn one_worker_router() -> (Router, Vec<Receiver<Batch>>) {
+        let (senders, receivers) = job_channels(NonZeroUsize::MIN);
+        (Router::new(partitioning(1, 1), senders), receivers)
     }
 
     fn deposit(client_id: u16, tx_id: u32, value: &str) -> Command {
@@ -95,7 +100,7 @@ mod tests {
     }
 
     fn read_into_one_worker(stream: usize, input: impl Read) -> (Vec<Job>, Vec<String>) {
-        let (router, job_receivers) = Router::new(partitioning(1, 1));
+        let (router, job_receivers) = one_worker_router();
         let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
         route_stream(
             stream,
@@ -169,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_stream_stops_once_a_full_batch_finds_its_worker_stopped() {
-        let (router, job_receivers) = Router::new(partitioning(1, 1));
+        let (router, job_receivers) = one_worker_router();
         drop(job_receivers);
         let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
         let one_batch: String = (0..BATCH_SIZE)
@@ -193,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_stream_stops_once_no_one_receives_its_warnings() {
-        let (router, job_receivers) = Router::new(partitioning(1, 1));
+        let (router, job_receivers) = one_worker_router();
         let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
         drop(warning_receiver);
         let input = "type,client,tx,amount\nbogus,1,1,1.0\ndeposit,1,2,1.0\n";

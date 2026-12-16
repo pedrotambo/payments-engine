@@ -7,7 +7,7 @@ use std::sync::mpsc::sync_channel;
 use std::thread;
 
 use crate::engine::partitioning::Partitioning;
-use crate::engine::router::Router;
+use crate::engine::router::{self, Router};
 use crate::engine::run_error::RunError;
 use crate::engine::transaction_processor::TransactionProcessor;
 use crate::engine::warning::WARNING_CHANNEL_CAPACITY;
@@ -24,7 +24,7 @@ pub fn run_concurrent<R: Read + Send>(
     let run_failed = AtomicBool::new(false);
     thread::scope(|scope| {
         let (warning_sender, warning_receiver) = sync_channel(WARNING_CHANNEL_CAPACITY);
-        let (router, job_receivers) = Router::new(partitioning);
+        let (job_senders, job_receivers) = router::job_channels(partitioning.worker_count);
         let workers: Vec<_> = job_receivers
             .into_iter()
             .map(|jobs| {
@@ -36,14 +36,15 @@ pub fn run_concurrent<R: Read + Send>(
             .into_iter()
             .enumerate()
             .map(|(stream, input)| {
-                let (router, warnings) = (router.for_another_stream(), warning_sender.clone());
+                let router = Router::new(partitioning, job_senders.clone());
+                let warnings = warning_sender.clone();
                 let run_failed = &run_failed;
                 scope.spawn(move || {
                     reader::route_stream(stream, input, router, warnings, run_failed)
                 })
             })
             .collect();
-        drop((router, warning_sender));
+        drop((job_senders, warning_sender));
         let written = warning_receiver
             .iter()
             .try_for_each(|warning| writeln!(warnings, "{warning}"));
