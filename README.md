@@ -39,7 +39,8 @@ The input file is the only argument. Account states go to stdout; warnings and e
 10. **Malformed rows are skipped, and processing continues.** Malformed means:
     - an unknown type, including one in a different case such as `Deposit`;
     - a deposit or withdrawal with a missing amount, or an amount of zero or less;
-    - an amount with more than four decimal places (rejected, never rounded);
+    - an amount with more than four decimal places, even trailing zeros such as `1.00000` (rejected, never rounded);
+    - an amount that is not digits with an optional point between digits, such as `.5`, `5.`, `+1` or `1e5`;
     - an amount on a dispute, resolve or chargeback (an empty amount column, as in the spec's examples, is not an amount);
     - a client that is not a `u16` or a tx that is not a `u32`;
     - fewer than three or more than four fields, or bytes that are not UTF-8.
@@ -79,7 +80,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 
 ### Dependencies
 
-- **`csv`** reads the input. It trims whitespace, accepts rows with three or four fields, and gives each row's line number for warnings. Output doesn't use it, because no value ever needs quoting.
+- **`csv`** reads the input. It trims whitespace, accepts rows with three or four fields, a byte-order mark and Windows line endings, and gives each row's line number for warnings. Output doesn't use it, because no value ever needs quoting.
 - **`thiserror`** derives `Display` and `Error` for the error types at compile time, and does nothing at run time.
 - **`proptest`** is used only by tests, for the property tests below.
 

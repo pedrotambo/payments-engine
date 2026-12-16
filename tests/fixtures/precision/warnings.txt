@@ -1,0 +1,3 @@
+line 6: skipped: amount is not a plain decimal number
+line 7: skipped: amount is not a plain decimal number
+line 8: skipped: amount has more than four decimal places
