@@ -1,7 +1,6 @@
 //! A deposit the bank accepted, and where it stands in its dispute lifecycle (README rule 5).
 
 use crate::domain::amount::Amount;
-use crate::domain::id::ClientId;
 use crate::domain::rejection::Rejection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,22 +20,16 @@ pub enum Settlement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Deposit {
-    client_id: ClientId,
     amount: Amount,
     state: DepositState,
 }
 
 impl Deposit {
-    pub(super) fn new(client_id: ClientId, amount: Amount) -> Self {
+    pub(super) fn new(amount: Amount) -> Self {
         Self {
-            client_id,
             amount,
             state: DepositState::Undisputed,
         }
-    }
-
-    pub fn client_id(&self) -> ClientId {
-        self.client_id
     }
 
     pub fn amount(&self) -> Amount {
@@ -75,7 +68,7 @@ mod tests {
     use Settlement::{Chargeback, Resolve};
 
     fn deposit() -> Deposit {
-        Deposit::new(ClientId(1), "2".parse().unwrap())
+        Deposit::new("2".parse().unwrap())
     }
 
     #[test]

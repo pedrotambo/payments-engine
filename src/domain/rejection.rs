@@ -14,8 +14,6 @@ pub enum Rejection {
     UnknownTx,
     #[error("transaction is not a deposit")]
     NotADeposit,
-    #[error("transaction belongs to another client")]
-    ClientMismatch,
     #[error("transaction was already disputed")]
     AlreadyDisputed,
     #[error("transaction is not under dispute")]

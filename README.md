@@ -70,10 +70,9 @@ The input file is the only argument. Account states go to stdout; warnings and e
 - **Whitespace is trimmed once, by the CSV reader** (`csv::Trim::All`), so `deposit, 1, 1, 1.0` parses. `Amount` itself rejects surrounding spaces, so trimming happens in exactly one place.
 - **`Account` stores its client, `available`, `held`, `total` and `locked`.** Only `Account`'s own methods change balances, and each one keeps `total = available + held`. A property test checks that rule.
   - A deposit, dispute or settlement returns the new account together with the deposit's new state, so the bank stores both or neither.
-  - An account disputes and settles only deposits that carry its own client (rule 4).
 - **`Bank` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain sees only an `AccountState`, a copy of an account's fields, so it can read balances but not change them.
 - **One map from client and tx ID to a stored transaction.**
-  - A deposit entry keeps its client, amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
+  - A deposit entry keeps its amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
   - A withdrawal entry keeps nothing else. It is stored only so its ID counts as used.
   - The same map serves the uniqueness check within a client (rule 7) and the dispute lookup (rules 1 and 4).
 - **The business rules stay free of I/O.** Only the CSV layer and `main` read or write, so the rules can be tested without files.
