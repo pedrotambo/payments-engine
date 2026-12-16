@@ -1,0 +1,3 @@
+line 7: rejected: account is locked
+line 8: rejected: insufficient available funds
+line 11: skipped: unknown transaction type "Deposit"

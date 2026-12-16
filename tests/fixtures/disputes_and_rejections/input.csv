@@ -1,0 +1,11 @@
+type, client, tx, amount
+deposit, 1, 1, 10.0
+deposit, 2, 2, 5.0
+withdrawal, 1, 3, 4.0
+dispute, 1, 1,
+chargeback, 1, 1,
+deposit, 1, 4, 1.0
+withdrawal, 2, 5, 6.0
+dispute, 2, 2,
+resolve, 2, 2,
+Deposit, 2, 6, 1.0
