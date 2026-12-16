@@ -19,7 +19,7 @@ The input file is the only argument. Account states go to stdout; warnings and e
 2. **Disputes and chargebacks may make balances negative.** Example: deposit 10, withdraw 10, dispute the deposit. Available becomes -10, meaning the client owes that amount.
    *Rejected:* refusing a dispute when available funds are too low. It would let the deposit-withdraw-reverse fraud through.
 3. **Withdrawals are checked against available funds, not total.** Held funds cannot be withdrawn.
-4. **A dispute, resolve or chargeback must name the same client as the transaction it refers to.** Otherwise it is ignored, so one client's row can never move another client's funds.
+4. **A dispute, resolve or chargeback refers to a transaction of its own client.** Transactions are looked up by client and ID together, so a row naming another client's transaction finds nothing and is ignored. One client's row can never move another client's funds.
 5. **Each deposit goes through `Undisputed -> Disputed -> Resolved | ChargedBack`.** Resolved and ChargedBack are final, so a transaction cannot be disputed twice. A resolve or chargeback on a transaction that is not under dispute is ignored.
    *Rejected:* returning to `Undisputed` after a resolve. That allows endless dispute cycles on one deposit.
 6. **A locked account rejects deposits and withdrawals.** Disputes, resolves and chargebacks on its earlier deposits are still processed. A freeze stops the client from moving money, not the bank from handling disputes.
@@ -27,12 +27,12 @@ The input file is the only argument. Account states go to stdout; warnings and e
 
 ### Transaction IDs
 
-7. **Uniqueness is checked across all clients.** A deposit or withdrawal whose ID was already used by an accepted transaction, for any client, is rejected.
-   *Rejected:* checking within each client only. That needs no shared state between workers, but it weakens the input's guarantee that IDs are unique across all clients. The shared state needed is small (see Design and Scaling).
+7. **IDs are checked within each client; uniqueness across clients is a guarantee of the input.** The spec states that transaction IDs are globally unique, and the engine relies on it without checking. Whatever produces the input must ensure it: the source of the file, or, in a server, the edge that accepts the streams. Within a client, a deposit or withdrawal whose ID was already used by an accepted transaction of that client is rejected, which catches a replayed row. If the guarantee is broken anyway, two clients may hold the same ID, and each client's disputes reach only its own transaction (rule 4).
+   *Rejected:* checking across all clients. It re-checks what the input already guarantees, and once clients are split across workers it needs state shared by all of them, with an ID claimed before each command and released when the command is rejected (rule 8). See Design and Scaling.
 
 ### Rejected rows
 
-8. **A rejected row changes nothing and leaves no trace.** It is reported on stderr. This covers insufficient funds, a locked account, a repeated ID, an unknown or mismatched transaction, an invalid dispute transition, arithmetic overflow, and malformed rows. A rejected row's ID is not reserved.
+8. **A rejected row changes nothing and leaves no trace.** It is reported on stderr. This covers insufficient funds, a locked account, a repeated ID, an unknown transaction, an invalid dispute transition, arithmetic overflow, and malformed rows. A rejected row's ID is not reserved.
    *Rejected:* reserving the IDs of failed withdrawals. On valid input the output is the same either way, and it would add a "seen but never applied" state.
 9. **Accounts are created only by accepted rows.** A client whose rows were all rejected does not appear in the output.
    *Rejected:* creating an account for any row that names a client, the literal reading of "if a client doesn't exist create a new record". That would contradict rule 8.
@@ -72,10 +72,10 @@ The input file is the only argument. Account states go to stdout; warnings and e
   - A deposit, dispute or settlement returns the new account together with the deposit's new state, so the bank stores both or neither.
   - An account disputes and settles only deposits that carry its own client (rule 4).
 - **`Bank` is the only way to change state.** It holds every account and the transaction map below, and writes an account and its transaction together after every check, so a rejected command changes nothing (rule 8). Code outside the domain sees only an `AccountState`, a copy of an account's fields, so it can read balances but not change them.
-- **One global map from tx ID to a stored transaction.**
+- **One map from client and tx ID to a stored transaction.**
   - A deposit entry keeps its client, amount and `DepositState` (`Undisputed`, `Disputed`, `Resolved` or `ChargedBack`).
   - A withdrawal entry keeps nothing else. It is stored only so its ID counts as used.
-  - The same map serves the uniqueness check (rule 7) and the dispute lookup (rule 1).
+  - The same map serves the uniqueness check within a client (rule 7) and the dispute lookup (rules 1 and 4).
 - **The business rules stay free of I/O.** Only the CSV layer and `main` read or write, so the rules can be tested without files.
 
 ### Dependencies

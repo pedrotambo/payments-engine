@@ -18,7 +18,7 @@ enum Transaction {
 #[derive(Debug, Default)]
 pub struct Bank {
     accounts: HashMap<ClientId, Account>,
-    transactions: HashMap<TxId, Transaction>,
+    transactions: HashMap<(ClientId, TxId), Transaction>,
 }
 
 impl Bank {
@@ -30,22 +30,22 @@ impl Bank {
         } = command;
         let (account, transaction) = match action {
             Action::Deposit(amount) => {
-                self.ensure_unused(tx_id)?;
+                self.ensure_unused(client_id, tx_id)?;
                 let Transition { account, deposit } = self.account(client_id).deposit(amount)?;
                 (account, Transaction::Deposit(deposit))
             }
             Action::Withdrawal(amount) => {
-                self.ensure_unused(tx_id)?;
+                self.ensure_unused(client_id, tx_id)?;
                 let account = self.account(client_id).withdraw(amount)?;
                 (account, Transaction::Withdrawal)
             }
             Action::Dispute => {
-                let deposit = self.deposit_of(tx_id)?;
+                let deposit = self.deposit_of(client_id, tx_id)?;
                 let Transition { account, deposit } = self.account(client_id).dispute(deposit)?;
                 (account, Transaction::Deposit(deposit))
             }
             Action::Settle(settlement) => {
-                let deposit = self.deposit_of(tx_id)?;
+                let deposit = self.deposit_of(client_id, tx_id)?;
                 let Transition { account, deposit } =
                     self.account(client_id).settle(deposit, settlement)?;
                 (account, Transaction::Deposit(deposit))
@@ -53,7 +53,7 @@ impl Bank {
         };
         // The only write; it runs after every check, so a rejected command changes nothing (README rules 8 and 9).
         self.accounts.insert(client_id, account);
-        self.transactions.insert(tx_id, transaction);
+        self.transactions.insert((client_id, tx_id), transaction);
         Ok(())
     }
 
@@ -61,17 +61,17 @@ impl Bank {
         self.accounts.values().map(Account::state)
     }
 
-    /// IDs are unique across all clients (README rule 7).
-    fn ensure_unused(&self, tx_id: TxId) -> Result<(), Rejection> {
-        if self.transactions.contains_key(&tx_id) {
+    /// IDs are checked per client; uniqueness across clients is the input's guarantee (README rule 7).
+    fn ensure_unused(&self, client_id: ClientId, tx_id: TxId) -> Result<(), Rejection> {
+        if self.transactions.contains_key(&(client_id, tx_id)) {
             return Err(Rejection::DuplicateTx);
         }
         Ok(())
     }
 
     /// The deposit a dispute or its settlement refers to; only deposits can be disputed (README rule 1).
-    fn deposit_of(&self, tx_id: TxId) -> Result<Deposit, Rejection> {
-        match self.transactions.get(&tx_id) {
+    fn deposit_of(&self, client_id: ClientId, tx_id: TxId) -> Result<Deposit, Rejection> {
+        match self.transactions.get(&(client_id, tx_id)) {
             None => Err(Rejection::UnknownTx),
             Some(Transaction::Withdrawal) => Err(Rejection::NotADeposit),
             Some(Transaction::Deposit(deposit)) => Ok(*deposit),
@@ -230,14 +230,30 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_id_for_another_client_is_rejected_and_creates_no_account() {
+    fn a_repeated_id_for_another_client_is_accepted() {
         let mut bank = Bank::default();
         bank.process(deposit(1, 1, "2")).unwrap();
+        assert_eq!(bank.process(deposit(2, 1, "5")), Ok(()));
         assert_eq!(
-            bank.process(deposit(2, 1, "5")),
-            Err(Rejection::DuplicateTx)
+            state(&bank, 2),
+            expected("5.0000", "0.0000", "5.0000", false)
         );
-        assert_eq!(state(&bank, 2), None);
+    }
+
+    #[test]
+    fn a_dispute_finds_its_own_client_deposit_when_ids_repeat() {
+        let mut bank = Bank::default();
+        bank.process(deposit(1, 1, "5")).unwrap();
+        bank.process(deposit(2, 1, "3")).unwrap();
+        assert_eq!(bank.process(dispute(2, 1)), Ok(()));
+        assert_eq!(
+            state(&bank, 1),
+            expected("5.0000", "0.0000", "5.0000", false)
+        );
+        assert_eq!(
+            state(&bank, 2),
+            expected("0.0000", "3.0000", "3.0000", false)
+        );
     }
 
     #[test]
@@ -319,7 +335,7 @@ mod tests {
     fn a_dispute_from_another_client_is_rejected_and_creates_no_account() {
         let mut bank = Bank::default();
         bank.process(deposit(1, 1, "5")).unwrap();
-        assert_eq!(bank.process(dispute(2, 1)), Err(Rejection::ClientMismatch));
+        assert_eq!(bank.process(dispute(2, 1)), Err(Rejection::UnknownTx));
         assert_eq!(
             state(&bank, 1),
             expected("5.0000", "0.0000", "5.0000", false)
@@ -394,7 +410,7 @@ mod tests {
         let mut bank = Bank::default();
         bank.process(deposit(1, 1, "5")).unwrap();
         bank.process(dispute(1, 1)).unwrap();
-        assert_eq!(bank.process(resolve(2, 1)), Err(Rejection::ClientMismatch));
+        assert_eq!(bank.process(resolve(2, 1)), Err(Rejection::UnknownTx));
         assert_eq!(
             state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)
@@ -444,10 +460,7 @@ mod tests {
         let mut bank = Bank::default();
         bank.process(deposit(1, 1, "5")).unwrap();
         bank.process(dispute(1, 1)).unwrap();
-        assert_eq!(
-            bank.process(chargeback(2, 1)),
-            Err(Rejection::ClientMismatch)
-        );
+        assert_eq!(bank.process(chargeback(2, 1)), Err(Rejection::UnknownTx));
         assert_eq!(
             state(&bank, 1),
             expected("0.0000", "5.0000", "5.0000", false)

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d48fb5077c28e18367efef32092111e11e9c206a3e0af0b178a0a9e4a43ee757 # shrinks to commands = [Command { client_id: ClientId(1), tx_id: TxId(4), action: Deposit(Amount(428509)) }, Command { client_id: ClientId(2), tx_id: TxId(4), action: Deposit(Amount(147113)) }, Command { client_id: ClientId(2), tx_id: TxId(4), action: Settle(Chargeback) }, Command { client_id: ClientId(2), tx_id: TxId(8), action: Deposit(Amount(421418)) }, Command { client_id: ClientId(2), tx_id: TxId(5), action: Settle(Resolve) }]
